@@ -133,7 +133,8 @@ export const makeCcwAPI = (vm: Any): Record<string, Any> => {
         getExtensionURLById: (id: string) =>
             Promise.resolve(ENGINE_EXTENSIONS.find(entry => entry.id === id)?.extensionURL ?? null),
         getOnlineExtensionsConfig: () => services(vm),
-        getOpenVM: () => ({runtime: vm.runtime}),
+        // 发布播放器只给扩展加载器内部的上下文，社区 API 不再返回运行时。
+        getOpenVM: () => vm.runtime.isPlayerOnly ? undefined : {runtime: vm.runtime},
 
         /*
          * -- 3.0 自己的东西 ------------------------------------------------

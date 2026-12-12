@@ -1168,7 +1168,7 @@ class ExtensionManager {
         }
     }
 
-    async loadExternalExtensionById (extensionId, shouldReplace = false, guard = () => {}, signal) {
+    async loadExternalExtensionById (extensionId, shouldReplace = false, guard = () => {}, signal, construct) {
         const context = this._extensionLoadContext(guard, signal);
         try {
             context.guard();
@@ -1177,7 +1177,8 @@ class ExtensionManager {
                 context.guard();
                 const extension = await context.wait(this.getExternalExtensionConstructor(extensionId, context.guard));
                 context.guard();
-                this.registerExtension(extensionId, extension, shouldReplace, context.guard);
+                const instance = construct && isConstructor(extension) ? construct(extension) : extension;
+                this.registerExtension(extensionId, instance, shouldReplace, context.guard);
                 return extensionId;
             }, {guard: context.guard, signal: context.signal});
         } finally {

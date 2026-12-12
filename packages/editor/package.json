@@ -42,6 +42,7 @@
     "gifuct-js": "2.1.2",
     "jszip": "3.10.1",
     "lib0": "0.2.117",
+    "linkedom": "0.18.12",
     "monaco-editor": "0.52.2",
     "opentype.js": "2.0.0",
     "quickjs-emscripten-core": "0.32.0",

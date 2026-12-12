@@ -5564,6 +5564,15 @@ class RenderWebGL extends EventEmitter {
             }
 
             if (!drawable.skin) continue;
+            if (drawable.skin.renderSkeleton) {
+                this._doExitDrawRegion();
+                drawable.skin.renderSkeleton(drawable, drawableScale, projection, opts);
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+                currentShader = null;
+                uploadedProjection = null;
+                continue;
+            }
 
             // 合成造型：一遍一遍画，要看背景的那几遍拷背景、按需模糊，见 composite/Compositor.js。
             // 画不了（绑着的不是主绘制那个帧缓冲）就往下照常画整张。

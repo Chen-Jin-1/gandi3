@@ -13,7 +13,7 @@
 import {setAssetBase} from './assetBase';
 import {showFatal} from '@/ui/fatalScreen';
 import {startPreferencesSync, syncPreferencesEarly} from '@/client/prefsSync';
-import type {GandiClientBridge} from '@/client/mode';
+import {selectEntry, type GandiClientBridge} from '@/client/mode';
 
 import type {MountEditorOptions, MountedEditor} from './types';
 
@@ -26,6 +26,7 @@ export type {MountEditorOptions, MountedEditor} from './types';
  */
 export const mountEditor = async (el: HTMLElement, host: GandiClientBridge,
     options: MountEditorOptions = {}): Promise<MountedEditor> => {
+    selectEntry('editor');
     // 不写成 new URL('./', import.meta.url)：Vite 会把它当成对一个资源的引用改写掉。
     setAssetBase(options.assetBase ?? import.meta.url.replace(/[?#].*$/, '').replace(/[^/]*$/, ''));
     (window as Window & {GandiEditorHost?: GandiClientBridge}).GandiEditorHost = host;

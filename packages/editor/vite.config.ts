@@ -73,6 +73,10 @@ const blocksVersion = (): string => {
 const copyBlocks = (outDir = 'dist') => ({
     name: 'gandi-copy-blocks',
     apply: 'build' as const,
+    configResolved(config: {build: {outDir: string}}) {
+        // Honor the final Vite output path, including CLI --outDir overrides.
+        outDir = config.build.outDir;
+    },
     closeBundle() {
         const baseOut = path.isAbsolute(outDir) ? outDir : path.join(here, outDir);
         const out = path.join(baseOut, BLOCKS_DIR);
@@ -319,6 +323,7 @@ export const createEditorViteConfig = (options: EditorViteOptions = {}) => defin
         // Workers are started with {type: 'module'}, and the agent sandbox worker
         // loads QuickJS with a dynamic import, which an iife worker cannot split.
         worker: {
+            plugins: () => [webpackLoaderCompat()],
             format: 'es'
         },
         build: {

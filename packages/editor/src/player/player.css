@@ -61,3 +61,64 @@
     height: auto;
     transform-origin: 0 0;
 }
+
+.gandi3-player .release-monitor,
+.gandi3-player .release-question {
+    position: absolute;
+    background: #f6f8fa;
+    border: 1px solid #c6ced8;
+    border-radius: 6px;
+    padding: 4px 6px;
+    color: #37465b;
+    font: 600 12px/16px sans-serif;
+    overflow: hidden;
+}
+.gandi3-player .release-monitor output {
+    display: inline-block;
+    min-width: 36px;
+    text-align: center;
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: white;
+    background: #ff8c1a;
+}
+.gandi3-player .release-monitor span:not(:empty) {
+    margin-right: 6px;
+}
+.gandi3-player .release-monitor input {
+    display: block;
+    width: 100%;
+    margin: 2px 0 0;
+    pointer-events: auto;
+}
+.gandi3-player .release-monitor.is-list output {
+    display: block;
+    text-align: left;
+    white-space: pre;
+    overflow: auto;
+    height: calc(100% - 16px);
+    pointer-events: auto;
+}
+.gandi3-player .release-question {
+    inset: auto 2% 2%;
+    z-index: 3;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    background: white;
+    overflow-wrap: anywhere;
+}
+.gandi3-player .release-question input {
+    min-width: 60px;
+    flex: 1;
+    padding: 5px;
+}
+.gandi3-player .release-question button {
+    background: #4c97ff;
+    color: white;
+    border-radius: 50%;
+    border: none;
+    width: 28px;
+    height: 28px;
+    cursor: pointer;
+}

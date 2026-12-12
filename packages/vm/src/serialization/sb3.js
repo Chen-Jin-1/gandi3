@@ -388,6 +388,8 @@ const compressInputTree = function (block, blocks) {
  * @return {?string} The extension ID, if it exists and is not a core extension.
  */
 const getExtensionIdForOpcode = function (opcode) {
+    // Legacy complex-number projects predate the dotted extension ID.
+    if (opcode.startsWith('wtkzq_complex_')) return 'wtkzq_complex';
     // Allowed ID characters are those matching the regular expression [\w-.]: A-Z, a-z, 0-9, hyphen ("-") and dot (".") .
     const index = opcode.indexOf('_');
     const forbiddenSymbols = /[^\w-.]/g;

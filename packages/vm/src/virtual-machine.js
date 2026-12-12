@@ -12,6 +12,7 @@ const centralDispatch = require('./dispatch/central-dispatch');
 const ExtensionManager = require('./extension-support/extension-manager');
 const log = require('./util/log');
 const MathUtil = require('./util/math-util');
+const monitoredKeys = require('./util/monitored-keys');
 const Runtime = require('./engine/runtime');
 const RenderedTarget = require('./sprites/rendered-target');
 const Sprite = require('./sprites/sprite');
@@ -1517,7 +1518,9 @@ class VirtualMachine extends EventEmitter {
         // A compiled release carries code. Ask the host before anything of the project is installed or fetched.
         if (compiledProgram) {
             try {
-                require('./release/compiled-program').assertTrusted(this.runtime, compiledProgram);
+                const release = require('./release/compiled-program');
+                release.assertTrusted(this.runtime, compiledProgram);
+                release.validateProgram(compiledProgram, this.runtime);
             } catch (error) {
                 return Promise.reject(error);
             }
@@ -1573,7 +1576,7 @@ class VirtualMachine extends EventEmitter {
                 true,
                 _projectProcessingUniqueId,
                 false,
-                options
+                compiledProgram ? {...options, playback: compiledProgram.playback} : options
             ).then(installed => {
                 if (_projectProcessingUniqueId && this._projectProcessingUniqueId !== _projectProcessingUniqueId) {
                     // 已经被新的装载取代
@@ -1585,7 +1588,8 @@ class VirtualMachine extends EventEmitter {
                     .then(() => this._healBroadcastFieldNames())
                     .then(() => this._deserializeLibrary(projectJSON, zip, _projectProcessingUniqueId))
                     .then(() => {
-                        if (compiledProgram) {
+                        if (compiledProgram && (!_projectProcessingUniqueId ||
+                            this._projectProcessingUniqueId === _projectProcessingUniqueId)) {
                             require('./release/compiled-program').installProgram(this.runtime, compiledProgram);
                         }
                         return installed;
@@ -1792,15 +1796,19 @@ class VirtualMachine extends EventEmitter {
         options,
     ) {
         await this.extensionManager.allAsyncExtensionsLoaded();
+        options?.signal?.throwIfAborted?.();
         options?.commitGuard?.();
         let addedGandiObject = options?.commitGuard ? null : this.runtime.gandi.merge(gandiObject);
         // Gandi 官方扩展的目录（扩展服务）只在作品真用到了裸 id 的官方扩展时才去拉，而且拉不到
         // 也不拦着作品：那些扩展会走下面逐个失败、集中报告的路。没用扩展的作品不碰网络。
         // 放在 merge 之后：作品自带的野扩展（wildExtensions）在 gandi 对象里，得先合进来才知道
         // 哪些 id 不需要目录。
-        if (this.extensionManager.needsGandiExtensionServices(extensions)) {
+        if (options && options.prepareExtensions) {
+            await options.prepareExtensions([...extensions.extensionIDs]);
+        } else if (this.extensionManager.needsGandiExtensionServices(extensions)) {
             await this.extensionManager.ensureGandiExtensionServices();
         }
+        options?.signal?.throwIfAborted?.();
         const extensionPromises = [];
         // 可选的确认非官方扩展安装回调
         // 在加载扩展前，收集即将加载的非官方扩展信息并等待确认
@@ -1834,6 +1842,7 @@ class VirtualMachine extends EventEmitter {
             if (extInfo.length > 0) {
                 // 等待确认
                 await confirmExtensionsCallBack(extInfo);
+                options?.signal?.throwIfAborted?.();
             }
         }
         /*
@@ -1883,6 +1892,8 @@ class VirtualMachine extends EventEmitter {
         }
 
         return Promise.all(extensionPromises).then(() => {
+            options?.signal?.throwIfAborted?.();
+            if (_projectProcessingUniqueId && this._projectProcessingUniqueId !== _projectProcessingUniqueId) return;
             options?.commitGuard?.();
             if (failedExtensions.length > 0) {
                 // Once, with all of them, rather than one event per failure:
@@ -1941,7 +1952,11 @@ class VirtualMachine extends EventEmitter {
             if (wholeProject) {
                 // 原版增强只有作品明说了才开，换作品先复位（配置注释里没有这一项就是关）
                 this.runtime.setEnhancedBlocks(false);
-                this.runtime.parseProjectOptions();
+                if (options?.playback) {
+                    this.runtime.applyReleaseOptions(options.playback);
+                } else {
+                    this.runtime.parseProjectOptions();
+                }
                 // 角色自己存的档 + 文件夹那一层，合成每个角色此刻的补帧模式
                 this.runtime.applyInterpolationConfig();
                 // gandi.stage 里带的舞台尺寸（sb3.js deserialize 记的）
@@ -1951,7 +1966,8 @@ class VirtualMachine extends EventEmitter {
                     this.runtime.setStageSize(stored.width, stored.height);
                 }
                 // 作品自己说了尺寸就别再猜（编辑器那边会按背景比例猜 2.0 作品的屏幕比例）
-                this.runtime.stageSizeFromProject = !!stored || !!this.runtime.findProjectOptionsComment();
+                this.runtime.stageSizeFromProject = !!stored || !!options?.playback ||
+                    !!this.runtime.findProjectOptionsComment();
             }
 
             if (options?.beforeCommitReceipt) options.beforeCommitReceipt(addedTargets);
@@ -2580,29 +2596,7 @@ class VirtualMachine extends EventEmitter {
     }
 
     getMonitoredKeys () {
-        const opcodes = new Set(
-            [
-                'event_whenkeypressed',
-                'sensing_keyoptions',
-                'GandiJoystick_whenJoystickMoved',
-                'GandiJoystick_getJoystickDistance',
-                'GandiJoystick_getJoystickDirection'
-            ]
-        );
-        const keys = new Set();
-        const targets = [...this.runtime.targets];
-        for (let i = 0; i < targets.length; i++) {
-            if (!targets[i].isOriginal) continue;
-            const blocks = Object.values(targets[i].blocks._blocks);
-            for (let j = 0; j < blocks.length; j++) {
-                const block = blocks[j];
-                if (opcodes.has(block.opcode)) {
-                    const field = block.fields.KEY_OPTION || block.fields.JOYSTICK;
-                    keys.add(field.value);
-                }
-            }
-        }
-        return [...keys];
+        return monitoredKeys(this.runtime.targets);
     }
 
     /**

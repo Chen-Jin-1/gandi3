@@ -1012,6 +1012,13 @@ class Scratch3MusicBlocks {
         }
 
         const engine = util.runtime.audioEngine;
+        if (player.playSample) {
+            this._concurrencyCounter++;
+            player.playSample(util.target.volume, 1).finally(() => {
+                this._concurrencyCounter--;
+            });
+            return;
+        }
         const context = engine.audioContext;
         const volumeGain = context.createGain();
         volumeGain.gain.setValueAtTime(util.target.volume / 100, engine.currentTime);
@@ -1131,6 +1138,14 @@ class Scratch3MusicBlocks {
         // Set its pitch.
         const sampleNote = sampleArray[sampleIndex];
         const notePitchInterval = this._ratioForPitchInterval(note - sampleNote);
+        if (player.playSample) {
+            this._concurrencyCounter++;
+            player.playSample(util.target.volume, notePitchInterval, durationSec,
+                this.INSTRUMENT_INFO[inst].releaseTime).finally(() => {
+                this._concurrencyCounter--;
+            });
+            return;
+        }
 
         // Create gain nodes for this note's volume and release, and chain them
         // to the output.

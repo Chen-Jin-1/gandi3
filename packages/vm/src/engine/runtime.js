@@ -3796,7 +3796,18 @@ class Runtime extends EventEmitter {
             this.renderer.resetBuiltinManager();
         }
         this.fontManager.clear();
-        // @todo clear out extensions? turboMode? etc.
+        // 同一台播放器能换作品。解除发布包对编译模式的锁定，归还宿主原先的设置。
+        if (this._compiledProgramInstalled) {
+            delete this._compiledProgramInstalled;
+            this.setCompilerOptions(this._compilerBeforeRelease);
+            delete this._compilerBeforeRelease;
+        }
+        if (this._beforeReleaseOptions) {
+            const previous = this._beforeReleaseOptions;
+            delete this._beforeReleaseOptions;
+            this._applyProjectOptions(previous);
+        }
+        this._headlessHq = false;
 
         // *********** Cloud *******************
 
@@ -5087,19 +5098,37 @@ class Runtime extends EventEmitter {
             log.warn('Config comment has invalid JSON', e);
             return;
         }
+        this._applyProjectOptions(parsed);
+    }
 
+    // 清掉注释的发布包直接提供生效值。不能从 JSON 的 null 猜测克隆数是否无限。
+    applyReleaseOptions (playback) {
+        const {maxClones, fencing, hatsConcurrency} = playback.runtimeOptions;
+        this._beforeReleaseOptions = this._generateAllProjectOptions();
+        this._applyProjectOptions({
+            ...playback,
+            compiled: true,
+            runtimeOptions: {
+                maxClones: maxClones === 'unlimited' ? Infinity : maxClones,
+                fencing,
+                hatsConcurrency
+            }
+        });
+    }
+
+    _applyProjectOptions (parsed) {
         if (typeof parsed.framerate === 'number') {
             this.setFramerate(parsed.framerate);
         }
-        if (parsed.turbo) {
-            this.turboMode = true;
-            this.emit(Runtime.TURBO_MODE_ON);
+        if (typeof parsed.turbo === 'boolean') {
+            this.turboMode = parsed.turbo;
+            this.emit(parsed.turbo ? Runtime.TURBO_MODE_ON : Runtime.TURBO_MODE_OFF);
         }
-        if (parsed.interpolation) {
-            this.setInterpolation(true);
+        if (typeof parsed.interpolation === 'boolean') {
+            this.setInterpolation(parsed.interpolation);
         }
-        if (parsed.enhancedBlocks) {
-            this.setEnhancedBlocks(true);
+        if (typeof parsed.enhancedBlocks === 'boolean') {
+            this.setEnhancedBlocks(parsed.enhancedBlocks);
         }
         if (parsed.interpolationFolders && typeof parsed.interpolationFolders === 'object') {
             // 老作品里的路径是 // 分隔的，现在文件夹路径统一用 /
@@ -5114,8 +5143,10 @@ class Runtime extends EventEmitter {
             const {miscLimits, ...runtimeOptions} = parsed.runtimeOptions;
             this.setRuntimeOptions(runtimeOptions);
         }
-        if (parsed.hq && this.renderer) {
-            this.renderer.setUseHighQualityRender(true);
+        if (typeof parsed.hq === 'boolean') {
+            // 无渲染器的发布工具也要把作者设置的高清画笔带给播放器。
+            this._headlessHq = parsed.hq;
+            if (this.renderer) this.renderer.setUseHighQualityRender(parsed.hq);
         }
         // 编译模式也是作品自己的设置：同一个作品在谁那里打开都该按同一种方式跑
         if (typeof parsed.compiled === 'boolean') {
@@ -5136,7 +5167,7 @@ class Runtime extends EventEmitter {
             interpolation: this.interpolationEnabled,
             enhancedBlocks: this.enhancedBlocks,
             turbo: this.turboMode,
-            hq: this.renderer ? this.renderer.useHighQualityRender : false,
+            hq: this.renderer ? Boolean(this.renderer.useHighQualityRender) : Boolean(this._headlessHq),
             compiled: Boolean(this.compilerOptions && this.compilerOptions.enabled),
             width: this.stageWidth,
             height: this.stageHeight

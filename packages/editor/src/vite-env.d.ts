@@ -30,6 +30,8 @@ declare module 'scratch-paint';
 declare module 'react-intl-redux';
 declare module 'scratch-svg-renderer';
 declare module 'scratch-audio';
+declare module 'scratch-audio/src/SoundBank';
+declare module 'scratch-audio/src/ADPCMSoundDecoder';
 
 // 注释里的代码块高亮只用到 Prism.languages / Prism.highlight 两个,不值得为它装
 // 一整包类型。

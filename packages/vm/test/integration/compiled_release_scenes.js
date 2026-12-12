@@ -111,6 +111,78 @@ test('two scenes with a same-named sprite behave the same in a released player',
     player.quit();
 });
 
+test('发布包去掉积木和注释后保留播放设置和各场景的按键提示', async t => {
+    const project = build();
+    const keys = key => hat('event_whenkeypressed', null, {KEY_OPTION: [key, null]});
+    project.targets[1].blocks.keyA = keys('space');
+    project.scenes[1].targets[1].blocks.keyB = keys('a');
+    const original = await load(project);
+    original.setFramerate(60);
+    original.setStageSize(832, 468);
+    original.setTurboMode(true);
+    original.setInterpolation(true);
+    original.runtime.interpolationFolders = {UI: 'off'};
+    original.runtime.setEnhancedBlocks(true);
+    original.setRuntimeOptions({maxClones: Infinity, fencing: true, hatsConcurrency: 4});
+    original.storeProjectOptions();
+    const release = JSON.parse(original.toCompiledJSON());
+    t.same(release.targets[0].comments, {}, '不保留配置注释');
+    t.ok(original.runtime.findProjectOptionsComment(), '原作仍可编辑');
+    original.quit();
+
+    const player = await load(release, {player: true});
+    const rt = player.runtime;
+    t.equal(rt.frameLoop.framerate, 60);
+    t.equal(rt.frameLoop.interpolation, true);
+    t.equal(rt.turboMode, true);
+    t.equal(rt.enhancedBlocks, true);
+    t.same(rt.interpolationFolders, {UI: 'off'});
+    t.same([rt.stageWidth, rt.stageHeight], [832, 468]);
+    t.same(rt.runtimeOptions, {maxClones: Infinity, fencing: true, hatsConcurrency: 4});
+    t.same(player.getMonitoredKeys(), ['space']);
+    player.switchScene('sceneB');
+    t.same(player.getMonitoredKeys(), ['a']);
+    player.greenFlag();
+    t.same(player.getMonitoredKeys(), ['space']);
+
+    await player.loadProject(JSON.stringify(build()));
+    t.equal(rt.frameLoop.framerate, 30, '换普通作品后恢复宿主初始值');
+    t.notOk(rt.interpolationEnabled);
+    t.notOk(rt.turboMode);
+    t.notOk(rt._compiledProgramInstalled);
+    t.same(rt.interpolationFolders, {});
+    t.same(player.getMonitoredKeys(), []);
+    player.setCompilerOptions({enabled: false});
+    t.notOk(rt.compilerOptions.enabled);
+    player.quit();
+});
+
+test('预编译保留跟随屏幕刷新、无头编译的高清画笔，兼容没有播放设置的旧包', async t => {
+    const project = build();
+    project.targets[0].comments.settings = {
+        blockId: null, x: 0, y: 0, width: 100, height: 100, minimized: true,
+        text: '{"hq":true,"framerate":0} // _twconfig_'
+    };
+    const original = await load(project);
+    const release = JSON.parse(original.toCompiledJSON());
+    original.quit();
+    const player = await load(release, {player: true});
+    t.equal(player.runtime.frameLoop.framerate, 0);
+    t.equal(player.runtime._generateAllProjectOptions().hq, true);
+    release.gandiCompiledProgram.playback.framerate = -1;
+    await t.rejects(player.loadProject(JSON.stringify(release)), {code: 'E_NOT_TRUSTED'});
+    trustRelease(player, release);
+    await t.rejects(player.loadProject(JSON.stringify(release)), {code: 'E_BAD_PROGRAM'});
+    delete release.gandiCompiledProgram.playback;
+    for (const target of release.gandiCompiledProgram.targets) delete target.monitoredKeys;
+    trustRelease(player, release);
+    await player.loadProject(JSON.stringify(release));
+    t.equal(player.runtime.frameLoop.framerate, 30);
+    t.same(await drive(player), {afterFlag: ['A:flag'], afterGoInA: ['A:flag', 'A:go'],
+        afterGoInB: ['A:flag', 'A:go', 'B:go']});
+    player.quit();
+});
+
 test('a project that can unload scenes is refused, with the reason', {timeout: 60000}, async t => {
     // 「当绿旗」之下接一块「卸载场景」：它藏在一个正常的脚本里，不能漏掉
     const json = build();

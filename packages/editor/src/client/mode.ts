@@ -611,5 +611,18 @@ export interface GandiClientBridge {
 }
 
 type HostWindow = Window & {GandiEditorHost?: GandiClientBridge};
+// 发布播放器的桥只在当前挂载期间有效。编辑器和旧播放器持有完整 VM，不能混用同一个单例。
+let playerBridge: GandiClientBridge | null = null;
+let entry: 'editor' | 'player' | 'release' | undefined;
+
+export const selectEntry = (next: NonNullable<typeof entry>): void => {
+    if (entry && entry !== next) throw new Error('Switching Gandi entry points requires a new document');
+    entry = next;
+};
+
+export const setPlayerBridge = (bridge: GandiClientBridge | null): void => {
+    playerBridge = bridge;
+};
+
 export const clientBridge = (host: HostWindow = window as HostWindow): GandiClientBridge | null =>
-    host.GandiEditorHost || null;
+    entry === 'release' ? playerBridge : host.GandiEditorHost || null;

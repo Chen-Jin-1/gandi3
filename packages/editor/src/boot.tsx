@@ -14,6 +14,7 @@ import {installUiFlags} from './ui/uiFlags';
 import {installEngineStaleNotice} from './dev/engineStale';
 import {I18nBoundary, installI18n} from './i18n';
 import {installHost} from './client/hostBootstrap';
+import {selectEntry} from './client/mode';
 import {engine} from './vm/engine';
 import {AppBoundary} from './history/Recovery';
 import type {MountedEditor} from './embed/types';
@@ -26,8 +27,11 @@ let booted = false;
  * 一个页面只能挂一次：引擎、积木库、主题都是整个文档一份。
  */
 export const boot = async (el: HTMLElement): Promise<MountedEditor> => {
+    selectEntry('editor');
     if (booted) throw new Error('Gandi 3 is already mounted in this document');
     booted = true;
+    // 编辑器的调试工具和自动化探针使用，只在真正启动编辑器时注册。
+    (window as unknown as {__engine: typeof engine}).__engine = engine;
 
     // Before the first paint, or the page shows the default theme and then swaps.
     initTheme();

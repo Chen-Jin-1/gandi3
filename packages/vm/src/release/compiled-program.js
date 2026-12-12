@@ -32,6 +32,7 @@ const NumericVariables = require('../compiler/numeric-variables');
 const {programDigest, trustDigest} = require('./program-digest');
 const Thread = require('../engine/thread');
 const {broadcastArgCount, broadcastParamName} = require('../util/extensible-blocks');
+const monitoredKeys = require('../util/monitored-keys');
 const {getExtensionIdForOpcode} = require('../serialization/sb3');
 
 const ABI = 'gandi-compiled-program-3';
@@ -104,6 +105,37 @@ class CompiledProgramError extends Error {
 }
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// ABI 3 的可选字段。旧包仍按原来的配置注释 / 宿主默认值播放。
+// 只收集影响播放的设置，避免把编辑器的配置注释、扩展私有对象带进发布包。
+const playbackOf = runtime => {
+    const {framerate, turbo, interpolation, enhancedBlocks, hq, width, height,
+        interpolationFolders, runtimeOptions} = runtime._generateAllProjectOptions();
+    const {maxClones, fencing, hatsConcurrency} = runtimeOptions;
+    return {
+        framerate, turbo, interpolation, enhancedBlocks, hq, width, height,
+        interpolationFolders: {...interpolationFolders},
+        runtimeOptions: {
+            maxClones: maxClones === Infinity ? 'unlimited' : maxClones,
+            fencing,
+            hatsConcurrency
+        }
+    };
+};
+
+const validPlayback = playback => {
+    if (!isRecord(playback) || !isRecord(playback.runtimeOptions) ||
+        !isRecord(playback.interpolationFolders)) return false;
+    const {framerate, width, height, interpolationFolders, runtimeOptions} = playback;
+    const {maxClones, fencing, hatsConcurrency} = runtimeOptions;
+    return Number.isFinite(framerate) && framerate >= 0 && framerate <= 250 &&
+        Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0 &&
+        [playback.turbo, playback.interpolation, playback.enhancedBlocks, playback.hq, fencing]
+            .every(value => typeof value === 'boolean') &&
+        (maxClones === 'unlimited' || (Number.isFinite(maxClones) && maxClones >= 0)) &&
+        (Number.isFinite(hatsConcurrency) || typeof hatsConcurrency === 'boolean') &&
+        Object.values(interpolationFolders).every(mode => ['auto', 'on', 'off'].includes(mode));
+};
 
 /**
  * Refuse a program the host has not vouched for. Called before anything of the program is read or evaluated.
@@ -310,7 +342,10 @@ const exportProgram = (runtime, options = {}) => {
                 result.executableHat = Boolean(cached && cached.success && cached.value.executableHat);
                 scripts.push(result);
             }
-            targets.push({id: target.id, name: target.getName(), isStage: Boolean(target.isStage), scripts});
+            targets.push({
+                id: target.id, name: target.getName(), isStage: Boolean(target.isStage),
+                monitoredKeys: monitoredKeys([target]), scripts
+            });
         }
     } finally {
         runtime.setCompilerOptions(savedOptions);
@@ -338,6 +373,7 @@ const exportProgram = (runtime, options = {}) => {
     return {
         abi: ABI,
         vmRevision: revisionOf(runtime),
+        playback: playbackOf(runtime),
         extensions: [...extensionIds].sort(),
         compilerOptions: Object.assign({}, runtime.compilerOptions, options, {enabled: true}),
         numericVariables: [...new Set(slotted)],
@@ -386,9 +422,16 @@ const validateProgram = (program, runtime) => {
         !Array.isArray(program.extensions) || program.extensions.some(id => typeof id !== 'string')) {
         throw new CompiledProgramError('Compiled program has the wrong structure.');
     }
+    if (program.playback !== undefined && !validPlayback(program.playback)) {
+        throw new CompiledProgramError('Compiled program has invalid playback settings.');
+    }
     for (const target of program.targets) {
         if (!isRecord(target) || typeof target.id !== 'string' || typeof target.name !== 'string' || !Array.isArray(target.scripts)) {
             throw new CompiledProgramError('Compiled program has an invalid target.');
+        }
+        if (target.monitoredKeys !== undefined && (!Array.isArray(target.monitoredKeys) ||
+            target.monitoredKeys.some(key => typeof key !== 'string' && !Number.isFinite(key)))) {
+            throw new CompiledProgramError('Compiled program has invalid key hints.');
         }
         const ids = new Set();
         for (const script of target.scripts) {
@@ -452,13 +495,15 @@ const installProgram = (runtime, program) => {
                 script
             });
         }
-        plan.push({target, registry, scripts: description.scripts});
+        plan.push({target, registry, scripts: description.scripts, keys: description.monitoredKeys});
     }
     // Everything evaluated: now change the runtime.
-    for (const {target, registry, scripts} of plan) {
+    for (const {target, registry, scripts, keys} of plan) {
         target.blocks._compiledScripts = registry;
         target.blocks._compiledScriptList = scripts;
+        if (keys) target.blocks._monitoredKeys = keys.slice();
     }
+    runtime._compilerBeforeRelease = runtime.compilerOptions;
     runtime.setCompilerOptions(Object.assign({}, program.compilerOptions, {enabled: true}));
     const numeric = new Set(program.numericVariables);
     for (const target of (scenes ? scenes.allOriginalTargets() : runtime.targets.filter(t => t.isOriginal))) {

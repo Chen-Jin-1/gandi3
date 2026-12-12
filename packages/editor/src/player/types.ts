@@ -15,6 +15,44 @@ export type PlayerEvent =
     /** 装作品失败，带一句原因。 */
     | 'error';
 
+export interface ReleaseEvents {
+    progress: {loaded: number; total: number};
+    ready: {width: number; height: number};
+    state: 'running' | 'stopped' | 'paused';
+    greenFlag: undefined;
+    activity: undefined;
+    missingExtension: string;
+    logLevel: string;
+    error: string;
+}
+
+/** 交给控制条、虚拟按键、截图和状态组件的接口。 */
+export interface ReleaseControls {
+    readonly kind: 'gandi3-release';
+    start(): void;
+    stop(): void;
+    setPaused(paused: boolean): void;
+    isPaused(): boolean;
+    setMuted(muted: boolean): void;
+    key(key: string, down: boolean): void;
+    joystick(id: string, direction: number, distance: number): void;
+    getMonitoredKeys(): Array<string | number>;
+    getVirtualControlConfig(): Record<string, unknown>;
+    setVirtualControlConfig(config: Record<string, unknown>): void;
+    screenshotAsync(): Promise<string | null>;
+    showLog(): void;
+    closePanel(panel: 'leaderboard' | 'achievement'): void;
+    on<K extends keyof ReleaseEvents>(event: K, listener: (data: ReleaseEvents[K]) => void): () => void;
+}
+
+/** 挂载组件持有。页面其余组件只需要 controls。 */
+export interface ReleasePlayer {
+    readonly controls: ReleaseControls;
+    setUsername(username: string): void;
+    load(data: ArrayBuffer): Promise<void>;
+    destroy(): void;
+}
+
 export interface PlayerHandle {
     /** 播放器用的那台 scratch-vm（虚拟按键、读变量、扩展通知）。 */
     vm: Any;

@@ -1,5 +1,5 @@
 /**
- * Worker 里补的最少几样「主线程才有」的东西，让 VM 和渲染器能在 Worker 里原样跑起来。原型用，默认不加载。
+ * 发布播放器与性能实验共用的 Worker 环境。外部扩展需要的文档在加载扩展时按需补齐。
  *
  * 每一样都是实测撞到的（见 _tmp/perf-overnight/worker.md「依赖清单」）：
  * - `document.hidden`：runtime._step 里不加 typeof 直接读，Worker 里是 ReferenceError，整帧抛掉。
@@ -31,7 +31,8 @@ if (typeof g.document === 'undefined') {
         },
         // 不给 getElementById：runtime._initScratchLink 靠它在不在判断「是不是真浏览器」，
         // 给了它就会去 createElement('script') 往 body 里插
-        removeEventListener: (type: string, fn: Any) => listeners.get(type)?.delete(fn)
+        removeEventListener: (type: string, fn: Any) => listeners.get(type)?.delete(fn),
+        dispatchEvent: (event: Event) => listeners.get(event.type)?.forEach(fn => fn(event))
     };
 }
 if (typeof g.window === 'undefined') {
@@ -43,4 +44,9 @@ for (const name of ['HTMLCanvasElement', 'HTMLImageElement', 'HTMLVideoElement']
     if (typeof g[name] === 'undefined') g[name] = class {};
 }
 
-export {};
+export const setVisibility = (hidden: boolean): void => {
+    if (g.document.hidden === hidden) return;
+    g.document.hidden = hidden;
+    g.document.visibilityState = hidden ? 'hidden' : 'visible';
+    g.document.dispatchEvent(new Event('visibilitychange'));
+};

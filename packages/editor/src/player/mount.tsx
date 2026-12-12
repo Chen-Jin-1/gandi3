@@ -11,12 +11,15 @@ import {initTheme} from '@/theme';
 import {setThemeRoot} from '@/themes/apply';
 import {I18nBoundary, installI18n} from '@/i18n';
 import {markPlayerOnly} from '@/stage/fullscreen';
+import {selectEntry} from '@/client/mode';
+import type {MountReleaseOptions} from '@/embed/types';
+import {releaseControls, verifyProject} from './release';
 import './player.css';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
-import type {PlayerEvent, PlayerHandle} from './types';
+import type {PlayerHandle, ReleaseEvents, ReleasePlayer} from './types';
 
 export type {PlayerEvent, PlayerHandle} from './types';
 
@@ -58,7 +61,18 @@ const Player: React.FC<{host: HTMLElement}> = ({host}) => {
 // 引擎整页一份，同一时刻只能有一个播放器。
 let mounted = false;
 
-export const startPlayer = async (el: HTMLElement): Promise<PlayerHandle> => {
+export const startPlayer = (el: HTMLElement): Promise<PlayerHandle> => {
+    selectEntry('player');
+    return mountStage(el);
+};
+
+export const startReleasePlayer = async (el: HTMLElement, options: MountReleaseOptions): Promise<ReleasePlayer> => {
+    selectEntry('release');
+    const handle = await mountStage(el, options);
+    return releaseControls(handle);
+};
+
+const mountStage = async (el: HTMLElement, options?: MountReleaseOptions) => {
     if (mounted) throw new Error('Gandi 3 player is already mounted in this document');
     mounted = true;
     // 舞台输入是和编辑器共用的：不说一声，它会照编辑器的规矩让人拖动任何角色、双击选中角色。
@@ -66,14 +80,24 @@ export const startPlayer = async (el: HTMLElement): Promise<PlayerHandle> => {
     el.classList.add('gandi3-player');
     // 主题变量只写在播放器自己的根上，不动宿主页面的 <html>。
     setThemeRoot(el);
-    initTheme();
-    await installI18n();
+    try {
+        initTheme();
+        await installI18n();
+    } catch (error) {
+        el.classList.remove('gandi3-player');
+        setThemeRoot(null);
+        mounted = false;
+        throw error;
+    }
 
     const vm = engine.vm;
+    if (options) vm.setIsPlayerOnly(true);
+    const trusted = options?.trustedRelease && {...options.trustedRelease};
+    let pending: AbortController | undefined;
     const runtime = vm.runtime;
     const audio = (): Any => runtime.audioEngine;
-    const listeners = new Map<PlayerEvent, Set<(data?: Any) => void>>();
-    const emit = (event: PlayerEvent, data?: Any): void => {
+    const listeners = new Map<keyof ReleaseEvents, Set<(data: Any) => void>>();
+    const emit = (event: keyof ReleaseEvents, data?: Any): void => {
         for (const fn of [...(listeners.get(event) ?? [])]) {
             try { fn(data); } catch { /* 宿主的回调出错不影响播放 */ }
         }
@@ -94,6 +118,17 @@ export const startPlayer = async (el: HTMLElement): Promise<PlayerHandle> => {
         const fn = (): void => emit('state', state);
         runtime.on(name, fn);
         cleanups.push(() => runtime.off(name, fn));
+    }
+    if (options) {
+        const listen = (source: Any, event: string, fn: (data: Any) => void): void => {
+            source.on(event, fn);
+            cleanups.push(() => source.off(event, fn));
+        };
+        listen(runtime, 'PROJECT_START', () => emit('greenFlag'));
+        listen(runtime, 'PROJECT_STOP_ALL', () => emit('state', 'stopped'));
+        listen(runtime, 'KEY_PRESSED', () => emit('activity'));
+        listen(runtime, 'EXTENSION_NOT_FOUND', id => emit('missingExtension', String(id)));
+        listen(runtime.logSystem, 'NEW_LOG_MESSAGE', level => emit('logLevel', String(level)));
     }
 
     /*
@@ -117,10 +152,21 @@ export const startPlayer = async (el: HTMLElement): Promise<PlayerHandle> => {
 
     return {
         vm,
-        load: async data => {
+        load: async (data: ArrayBuffer) => {
+            pending?.abort();
+            const controller = new AbortController();
+            const {signal} = controller;
+            pending = controller;
             try {
                 assetProgress = {loaded: 0, total: 0};
-                await engine.loadProject(data);
+                if (options) {
+                    const verified = await verifyProject(data, trusted, vm, options.confirmExtensions, signal);
+                    signal.throwIfAborted();
+                    await engine.loadProject(verified.data, verified.options);
+                } else {
+                    await engine.loadProject(data);
+                }
+                signal.throwIfAborted();
                 /*
                  * 编辑器里矢量造型是用到时才转成图片（打开快），第一次换上时要等一两帧（#563）。
                  * 播放器宁可在开始前多等一会儿，保证运行时换造型不用等。
@@ -129,13 +175,20 @@ export const startPlayer = async (el: HTMLElement): Promise<PlayerHandle> => {
                 if (renderer?.loadAllPictures) {
                     const base = assetProgress;
                     await renderer.loadAllPictures((done: number, total: number) => {
-                        if (total > 0) emit('progress', {loaded: base.loaded + done, total: base.total + total});
+                        if (!signal.aborted && total > 0) emit('progress', {loaded: base.loaded + done, total: base.total + total});
                     });
                 }
+                signal.throwIfAborted();
                 emit('ready', {width: engine.stageWidth, height: engine.stageHeight});
             } catch (error) {
-                emit('error', String((error as Any)?.message ?? error).slice(0, 400));
-                throw error;
+                const message = String((error as Any)?.message ?? error).slice(0, 400);
+                if (!signal.aborted) emit('error', message);
+                throw options ? new Error(message) : error;
+            } finally {
+                if (pending === controller) {
+                    pending = undefined;
+                    if (trusted) delete runtime.trustCompiledPrograms;
+                }
             }
         },
         start: () => {
@@ -144,21 +197,26 @@ export const startPlayer = async (el: HTMLElement): Promise<PlayerHandle> => {
             unlock();
         },
         stop: () => vm.stopAll(),
-        setPaused: paused => { engine.setPaused(paused); },
+        setPaused: (paused: boolean) => { engine.setPaused(paused); },
         isPaused: () => engine.isPaused(),
-        setMuted: muted => {
+        setMuted: (muted: boolean) => {
             const node = audio()?.inputNode;
             if (node?.gain) node.gain.value = muted ? 0 : 1;
         },
-        screenshot: (width, height, format = 'jpeg') => engine.captureStage(width, height, format, true),
-        screenshotAsync: (width, height, format = 'jpeg') => engine.captureStageNextFrame(width, height, format),
-        key: (key, isDown) => vm.postIOData('keyboard', {key, isDown}),
-        on: (event, listener) => {
+        screenshot: (width: number, height: number, format: 'png' | 'jpeg' = 'jpeg') =>
+            engine.captureStage(width, height, format, true),
+        screenshotAsync: (width: number, height: number, format: 'png' | 'jpeg' = 'jpeg') =>
+            engine.captureStageNextFrame(width, height, format),
+        key: (key: string, isDown: boolean) => vm.postIOData('keyboard', {key, isDown}),
+        on: (event: keyof ReleaseEvents, listener: (data: Any) => void) => {
             if (!listeners.has(event)) listeners.set(event, new Set());
             listeners.get(event)!.add(listener);
             return () => { listeners.get(event)?.delete(listener); };
         },
         destroy: () => {
+            pending?.abort();
+            pending = undefined;
+            if (trusted) delete runtime.trustCompiledPrograms;
             vm.stopAll();
             vm.clear?.();
             for (const fn of cleanups.splice(0)) fn();

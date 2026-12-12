@@ -9,55 +9,56 @@ const {MEDIA_VIDEO_FORMATS, mediaKindOf, gifSize, mimeOfMedia} = require('../uti
 /** 等渲染器报出媒体造型画面尺寸的上限：解不出来的视频不一定报错，不能让作品一直卡在装载上 */
 const MEDIA_READY_TIMEOUT = 15000;
 
-const loadVector_ = function (costume, runtime, rotationCenter, optVersion) {
-    return new Promise(resolve => {
-        let svgString = costume.asset.decodeText();
+const loadVector_ = async function (costume, runtime, rotationCenter, optVersion) {
+    let svgString = costume.asset.decodeText();
 
-        // TW: We allow SVGs to specify their rotation center using a special comment.
-        if (typeof rotationCenter === 'undefined') {
-            const parsedRotationCenter = parseVectorMetadata(svgString);
-            if (parsedRotationCenter) {
-                rotationCenter = parsedRotationCenter;
-                costume.rotationCenterX = rotationCenter[0];
-                costume.rotationCenterY = rotationCenter[1];
-            }
-        }
-
-        // SVG Renderer load fixes "quirks" associated with Scratch 2 projects
-        if (optVersion && optVersion === 2) {
-            // scratch-svg-renderer fixes syntax that causes loading issues,
-            // and if optVersion is 2, fixes "quirks" associated with Scratch 2 SVGs,
-            const fixedSvgString = serializeSvgToString(loadSvgString(svgString, true /* fromVersion2 */));
-
-            // If the string changed, put back into storage
-            if (svgString !== fixedSvgString) {
-                svgString = fixedSvgString;
-                const storage = runtime.storage;
-                costume.asset.encodeTextData(fixedSvgString, storage.DataFormat.SVG, true);
-                costume.assetId = costume.asset.assetId;
-                costume.md5 = `${costume.assetId}.${costume.dataFormat}`;
-            }
-        }
-
-        // createSVGSkin does the right thing if rotationCenter isn't provided, so it's okay if it's
-        // undefined here
-        costume.skinId = runtime.renderer.createSVGSkin(svgString, rotationCenter);
-        costume.size = runtime.renderer.getSkinSize(costume.skinId);
-        // Now we should have a rotationCenter even if we didn't before
-        if (!rotationCenter) {
-            rotationCenter = runtime.renderer.getSkinRotationCenter(costume.skinId);
+    // TW: We allow SVGs to specify their rotation center using a special comment.
+    if (typeof rotationCenter === 'undefined') {
+        const parsedRotationCenter = parseVectorMetadata(svgString);
+        if (parsedRotationCenter) {
+            rotationCenter = parsedRotationCenter;
             costume.rotationCenterX = rotationCenter[0];
             costume.rotationCenterY = rotationCenter[1];
-            costume.bitmapResolution = 1;
         }
-        runtime.emit('LOAD_ASSETS_PROGRESS', costume);
+    }
 
-        if (runtime.isPackaged) {
-            costume.asset = null;
+    // SVG Renderer load fixes "quirks" associated with Scratch 2 projects
+    if (optVersion && optVersion === 2) {
+        // scratch-svg-renderer fixes syntax that causes loading issues,
+        // and if optVersion is 2, fixes "quirks" associated with Scratch 2 SVGs,
+        const fixedSvgString = serializeSvgToString(loadSvgString(svgString, true /* fromVersion2 */));
+
+        // If the string changed, put back into storage
+        if (svgString !== fixedSvgString) {
+            svgString = fixedSvgString;
+            const storage = runtime.storage;
+            costume.asset.encodeTextData(fixedSvgString, storage.DataFormat.SVG, true);
+            costume.assetId = costume.asset.assetId;
+            costume.md5 = `${costume.assetId}.${costume.dataFormat}`;
         }
+    }
 
-        resolve(costume);
-    });
+    // createSVGSkin does the right thing if rotationCenter isn't provided, so it's okay if it's
+    // undefined here
+    // Offscreen renderers can delegate SVG decoding to the document.
+    costume.skinId = runtime.renderer.createSVGSkinAsync ?
+        await runtime.renderer.createSVGSkinAsync(svgString, rotationCenter) :
+        runtime.renderer.createSVGSkin(svgString, rotationCenter);
+    costume.size = runtime.renderer.getSkinSize(costume.skinId);
+    // Now we should have a rotationCenter even if we didn't before
+    if (!rotationCenter) {
+        rotationCenter = runtime.renderer.getSkinRotationCenter(costume.skinId);
+        costume.rotationCenterX = rotationCenter[0];
+        costume.rotationCenterY = rotationCenter[1];
+        costume.bitmapResolution = 1;
+    }
+    runtime.emit('LOAD_ASSETS_PROGRESS', costume);
+
+    if (runtime.isPackaged) {
+        costume.asset = null;
+    }
+
+    return costume;
 };
 
 const canvasPool = (function () {
@@ -342,7 +343,8 @@ const reencodeBitmapAsset_ = function (costume, runtime, dataURI) {
 const loadBitmap_ = function (costume, runtime, _rotationCenter) {
     return fetchBitmapCanvas_(costume, runtime, _rotationCenter)
         .then(fetched => {
-            if (!fetched.assetMatchesBase) {
+            // Playback only needs the scaled pixels. OffscreenCanvas has no synchronous toDataURL.
+            if (!fetched.assetMatchesBase && !runtime.isPlayerOnly) {
                 reencodeBitmapAsset_(costume, runtime, toDataURL(fetched.image));
             }
 

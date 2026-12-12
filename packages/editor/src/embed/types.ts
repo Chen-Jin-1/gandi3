@@ -5,7 +5,7 @@
  * 这里只许 `import type`、只许相对路径：生成的声明原样保留引用，`@/` 别名在宿主那边解析不了。
  */
 import type {GandiClientBridge} from '../client/mode';
-import type {PlayerHandle} from '../player/types';
+import type {PlayerHandle, ReleasePlayer} from '../player/types';
 
 export type {
     BackpackEntry,
@@ -23,7 +23,7 @@ export type {
     HostProjectLoadState,
     LeaveGuardDocument
 } from '../client/mode';
-export type {PlayerEvent, PlayerHandle} from '../player/types';
+export type {PlayerEvent, PlayerHandle, ReleaseControls, ReleaseEvents, ReleasePlayer} from '../player/types';
 
 export interface MountEditorOptions {
     /** 包里静态文件所在的目录；不给就是这个脚本所在的目录。 */
@@ -53,6 +53,17 @@ export interface MountPlayerOptions {
     onExtensionContextChanged?: GandiClientBridge['onExtensionContextChanged'];
 }
 
+export interface MountReleaseOptions extends MountPlayerOptions {
+    /** 默认在专用 Worker 中运行。依赖页面的扩展可显式选择主线程兼容播放。 */
+    execution?: 'worker' | 'compatibility';
+    /** 仅在设备或作品特性不支持隔离时询问宿主。返回 true 授权本次兼容播放。 */
+    allowCompatibility?: (reason: string) => boolean;
+    /** 只传即将加载的非官方扩展清单。拒绝或抛错会中止本次加载。 */
+    confirmExtensions?: (entries: Array<{id: string; url?: string}>) => Promise<boolean>;
+    /** 仅用于已由宿主确认的发布版本。两项均取自可信发布记录，缺省只接受普通作品。 */
+    trustedRelease?: {projectSha256: string; programDigest: string};
+}
+
 /** gandi3.js 的导出。 */
 export interface EditorModule {
     /**
@@ -64,6 +75,7 @@ export interface EditorModule {
 
 /** gandi3-player.js 的导出。 */
 export interface PlayerModule {
+    mountReleasePlayer: (el: HTMLElement, options?: MountReleaseOptions) => Promise<ReleasePlayer>;
     /** 把播放器挂进 el，舞台按作品比例撑满 el（宿主给 el 尺寸）。一个文档只能挂一次，换作品用 load。 */
     mountPlayer: (el: HTMLElement, options?: MountPlayerOptions) => Promise<PlayerHandle>;
 }

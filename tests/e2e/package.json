@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "smoke": "node smoke.mjs",
-    "scene-view": "node scene-view.mjs"
+    "scene-view": "node scene-view.mjs",
+    "release-player": "node release-player.mjs"
   },
   "devDependencies": {
     "puppeteer-core": "23.11.1",
