@@ -13,7 +13,7 @@ import {assetUrl} from '@/embed/assetBase';
 import {uploadSound} from '@/vm/upload';
 import {toast} from '@/ui/toast';
 import {t as i18nT} from '@/i18n';
-import {exportRangeFor, isProjectFile, projectTitleOf, reuseProjectFile, safeFileTitle, uniqueProjectName} from './gandi3MusicEditorPlusProject';
+import {exportRangeFor, isProjectFile, parseProjectPayload, projectTitleOf, reuseProjectFile, safeFileTitle, uniqueProjectName} from './gandi3MusicEditorPlusProject';
 import {loadPlusDraft, savePlusDraft, shouldSkipPlusCache} from './gandi3MusicEditorPlusDraft';
 
 type Props = {
@@ -84,6 +84,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
         if (active) return;
         // 隐藏时停掉 Plus 的播放，并把焦点还给当前标签页。
         try {
+            uiRef.current?.cancelPendingPlay?.();
             if (uiRef.current?.playing) uiRef.current.togglePlay();
             else uiRef.current?.engine?.stop(false);
         } catch { /* 忽略 */ }
@@ -106,7 +107,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
             // 草稿是自己写的完整快照，必须无损恢复；deserialize 会补默认值、截断音高。
             let initial = Model.applyTemplate('blank');
             if (cached) {
-                try { initial = JSON.parse(cached.json); } catch { /* 坏草稿退回空白 */ }
+                try { initial = parseProjectPayload(cached.json); } catch { /* 坏草稿退回空白 */ }
             }
             const ui = new gmw.UI.Workshop({host: hostRef.current, project: initial});
             uiRef.current = ui;
@@ -166,9 +167,8 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                     try {
                         const json = readFileById(id);
                         if (!json) { toast.warn(i18nT('找不到这个工程')); return; }
-                        // 自己保存的工程也按无损 JSON 打开，避免主音量 0、音高 0 被默认值改掉。
-                        let project: Any;
-                        try { project = JSON.parse(json); } catch { project = Model.deserialize(json); }
+                        // 先解包/校验，失败时不碰当前工程和文件绑定。
+                        const project = parseProjectPayload(json);
                         ui.setProject(project);
                         fileIdRef.current = id;
                         toast.success(i18nT('已打开工程'));

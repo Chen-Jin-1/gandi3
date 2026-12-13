@@ -397,6 +397,11 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     useEffect(() => {
         if (fileMode && fileSource) setPlusKey(`file:${fileSource.id}`);
     }, [fileMode, fileSource?.id]);
+
+    useEffect(() => {
+        if (!targetId || fileMode) return;
+        setPlusKey(`sound:${targetId}:${soundItemId(targetId, selected)}`);
+    }, [targetId, selected, fileMode]);
     /* 走带条上那个跟随键要画出开没开；真正读这个值的是编曲台和卷帘。 */
     const follow = useFollowing();
     const [history, setHistory] = useState<History | null>(null);
@@ -736,7 +741,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                 share: presetShare.take(id)
             } : null;
             lastWritten.current = id ? soundAssetId(targetId, id) : null;
-            if (id) setPlusKey(`sound:${targetId}:${id}`);
             /*
              * 刚读进来的这份就是「存过的」。
              *
@@ -2953,7 +2957,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         }
         return true;
     };
-    const railOpen = rail !== null && railShown(rail);
+    const railOpen = shape !== 'plus' && rail !== null && railShown(rail);
 
     /** 主区画什么。**每一条分支都必须有东西可画**（UI-SPEC 铁律 2）。 */
     const stage = (() => {
@@ -3596,8 +3600,8 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 因为那是十次里有九次要动的那一个。
                   */}
 
-                {/* 右栏：默认收起成一条图标带 */}
-                <div className="s2-rail-tabs">
+                {/* 右栏：默认收起成一条图标带；Plus 页不显示原声音检查器。 */}
+                {shape === 'plus' ? null : <div className="s2-rail-tabs">
                     {RAIL.map(p => {
                         if (!railShown(p.value)) {
                             return null;
@@ -3614,7 +3618,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                             </button>
                         );
                     })}
-                </div>
+                </div>}
 
                 {railOpen ? (
                     <div className="s2-rail">
@@ -3698,7 +3702,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 曲子变成工程里的一条声音（渲染成音频），导出是把**音符**拿去
                   * 别的软件里接着编。
                   */}
-                {doc ? (
+                {doc && shape !== 'plus' ? (
                     <div
                         className="s2-save-row"
                         style={bottomInset ? {bottom: `calc(var(--s2-float) + ${bottomInset}px)`} : undefined}

@@ -6963,6 +6963,7 @@ const UI = (() => {
             this.history.reset(this.state.project);
             this.engine = new Engine.MusicEngine();
             this.playing = false;
+            this.playRequest = 0;
             this.raf = null;
             this.lastFrame = 0;
             this.metronomeOn = false;
@@ -8556,6 +8557,7 @@ const UI = (() => {
 
         togglePlay() {
             if (this.playing) {
+                this.cancelPendingPlay();
                 this.engine.stop(false);
                 this.playing = false;
                 this.stopFrame();
@@ -8581,13 +8583,22 @@ const UI = (() => {
             return missing;
         }
 
+        cancelPendingPlay() {
+            this.playRequest = (this.playRequest || 0) + 1;
+        }
+
         startPlayback(fromBeat) {
+            const request = (this.playRequest || 0) + 1;
+            this.playRequest = request;
+            const go = () => {
+                if (request !== this.playRequest) return;
+                this.beginPlay(fromBeat);
+            };
             if (this.missingSamples().length) {
-                this.engine.loadSamples(this.state.project).then(() => this.beginPlay(fromBeat))
-                    .catch(() => this.beginPlay(fromBeat));
+                this.engine.loadSamples(this.state.project).then(go).catch(go);
                 return;
             }
-            this.beginPlay(fromBeat);
+            go();
         }
 
         beginPlay(fromBeat) {
@@ -10890,6 +10901,7 @@ const UI = (() => {
         }
 
         destroy() {
+            this.cancelPendingPlay();
             this.engine.dispose();
             this.stopFrame();
             this.stopMeters();

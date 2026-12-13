@@ -25,6 +25,13 @@ assert.equal(mod.safeFileTitle('   '), '未命名工程');
 assert.equal(mod.safeFileTitle('..'), '未命名工程');
 assert.ok(mod.safeFileTitle('x'.repeat(200)).length <= 60, '文件名标题要有长度上限');
 
+// exportProject 是 {project:{...}} 外层；恢复必须解包，不能把外层塞给 Workshop。
+const wrapped = JSON.stringify({app: 'x', version: 1, project: {tracks: [{notes: []}], master: {vol: 0}}});
+assert.deepEqual(mod.parseProjectPayload(wrapped).tracks.length, 1);
+assert.equal(mod.parseProjectPayload(wrapped).master.vol, 0);
+assert.throws(() => mod.parseProjectPayload('{"project":{}}'), /tracks/);
+assert.throws(() => mod.parseProjectPayload('[]'), /tracks/);
+
 const files = [
     {id: 'a', kind: 'Json', name: 'GME+·同名'},
     {id: 'b', kind: 'Json', name: 'GME+·同名'}

@@ -7,6 +7,17 @@ export const PROJECT_PREFIX = 'GME+·'; // @i18n-ignore
 
 export type ProjectFileLike = {id?: string; kind: string; name: string};
 
+/** 工程 JSON 的外层是 {app, version, project}；恢复时只取 project，并做最小结构校验。 */
+export const parseProjectPayload = (json: string): Record<string, any> => {
+    const data = JSON.parse(json);
+    const project = data && typeof data === 'object' && 'project' in data ? data.project : data;
+    if (!project || !Array.isArray(project.tracks)
+        || !project.tracks.every((track: any) => track && Array.isArray(track.notes))) {
+        throw new Error('工程文件缺少 tracks');
+    }
+    return project as Record<string, any>;
+};
+
 const ILLEGAL_FILENAME = /[\\/:*?"<>|\u0000-\u001f]/g; // @i18n-ignore
 
 /** 文件名不能用标题原样拼：斜杠、冒号、控制字符会被宿主拒绝或生成错误路径。 */
