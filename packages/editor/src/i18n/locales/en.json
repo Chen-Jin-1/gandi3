@@ -9188,5 +9188,6 @@
 "音乐编辑器加载失败": "Could not load the music editor",
 "音乐编辑器加载失败，请刷新页面重试。": "Could not load the music editor. Refresh the page and try again.",
 "新建乐曲Plus": "New Song Plus",
-"保存失败：": "Save failed: "
+"保存失败：": "Save failed: ",
+"当前 Plus 有未保存的草稿，新建会丢弃它，继续？": "Plus has unsaved changes. Creating a new song will discard them. Continue?"
 }

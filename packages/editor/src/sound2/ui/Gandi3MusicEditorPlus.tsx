@@ -19,6 +19,9 @@ import {loadPlusDraft, savePlusDraft, shouldSkipPlusCache} from './gandi3MusicEd
 type Props = {
     targetId?: string | null;
     followMedia?: unknown;
+    active?: boolean;
+    /** 角色 + 当前乐曲；不同普通乐曲各有一份 Plus 草稿。 */
+    sessionKey?: string;
 };
 
 type Any = Record<string, any>;
@@ -71,14 +74,26 @@ const pickFile = (accept: string): Promise<File | null> => new Promise(resolve =
     input.click();
 });
 
-export default function Gandi3MusicEditorPlus({targetId}: Props) {
+export default function Gandi3MusicEditorPlus({targetId, active = true, sessionKey}: Props) {
     const hostRef = useRef<HTMLDivElement>(null);
     const uiRef = useRef<WorkshopInstance | null>(null);
     const fileIdRef = useRef<string | null>(null);
     const [failed, setFailed] = useState(false);
 
     useEffect(() => {
+        if (active) return;
+        // 隐藏时停掉 Plus 的播放，并把焦点还给当前标签页。
+        try {
+            if (uiRef.current?.playing) uiRef.current.togglePlay();
+            else uiRef.current?.engine?.stop(false);
+        } catch { /* 忽略 */ }
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && hostRef.current?.contains(focused)) focused.blur();
+    }, [active]);
+
+    useEffect(() => {
         let disposed = false;
+        const cacheKey = sessionKey || targetId || 'default';
 
         const boot = () => {
             if (disposed || !hostRef.current || uiRef.current) return;
@@ -87,8 +102,12 @@ export default function Gandi3MusicEditorPlus({targetId}: Props) {
             const Model = gmw.Model!;
             const Midi = gmw.Midi!;
             const Wav = gmw.Wav!;
-            const cached = loadPlusDraft(targetId);
-            const initial = cached ? Model.deserialize(cached.json) : Model.applyTemplate('blank');
+            const cached = loadPlusDraft(cacheKey);
+            // 草稿是自己写的完整快照，必须无损恢复；deserialize 会补默认值、截断音高。
+            let initial = Model.applyTemplate('blank');
+            if (cached) {
+                try { initial = JSON.parse(cached.json); } catch { /* 坏草稿退回空白 */ }
+            }
             const ui = new gmw.UI.Workshop({host: hostRef.current, project: initial});
             uiRef.current = ui;
             fileIdRef.current = cached?.fileId ?? null;
@@ -147,7 +166,10 @@ export default function Gandi3MusicEditorPlus({targetId}: Props) {
                     try {
                         const json = readFileById(id);
                         if (!json) { toast.warn(i18nT('找不到这个工程')); return; }
-                        ui.setProject(Model.deserialize(json));
+                        // 自己保存的工程也按无损 JSON 打开，避免主音量 0、音高 0 被默认值改掉。
+                        let project: Any;
+                        try { project = JSON.parse(json); } catch { project = Model.deserialize(json); }
+                        ui.setProject(project);
                         fileIdRef.current = id;
                         toast.success(i18nT('已打开工程'));
                     } catch (error) {
@@ -249,9 +271,9 @@ export default function Gandi3MusicEditorPlus({targetId}: Props) {
         return () => {
             disposed = true;
             if (uiRef.current) {
-                if (!shouldSkipPlusCache(targetId)) {
+                if (!shouldSkipPlusCache(cacheKey)) {
                     try {
-                        savePlusDraft(targetId, {
+                        savePlusDraft(cacheKey, {
                             json: uiRef.current.exportProject(),
                             fileId: fileIdRef.current
                         });
@@ -265,7 +287,7 @@ export default function Gandi3MusicEditorPlus({targetId}: Props) {
             }
             uiRef.current = null;
         };
-    }, [targetId]);
+    }, [targetId, sessionKey]);
 
     if (failed) {
         return (
