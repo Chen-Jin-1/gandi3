@@ -26,11 +26,21 @@ assert.equal(mod.safeFileTitle('..'), '未命名工程');
 assert.ok(mod.safeFileTitle('x'.repeat(200)).length <= 60, '文件名标题要有长度上限');
 
 // exportProject 是 {project:{...}} 外层；恢复必须解包，不能把外层塞给 Workshop。
-const wrapped = JSON.stringify({app: 'x', version: 1, project: {tracks: [{notes: []}], master: {vol: 0}}});
-assert.deepEqual(mod.parseProjectPayload(wrapped).tracks.length, 1);
-assert.equal(mod.parseProjectPayload(wrapped).master.vol, 0);
-assert.throws(() => mod.parseProjectPayload('{"project":{}}'), /tracks/);
-assert.throws(() => mod.parseProjectPayload('[]'), /tracks/);
+const track = {
+    id: 't', name: 'Piano', color: '#ffffff', inst: 'piano', vol: 0.8, pan: 0, send: 0.1,
+    eq: {low: 0, mid: 0, high: 0}, fx: [], notes: [{id: 'n', pitch: 0, start: 0, dur: 1, vel: 0.8}]
+};
+const project = {
+    title: 'Song', author: '', bpm: 120, bars: 8, beatsPerBar: 4, key: {root: 0, mode: 'major'},
+    master: {vol: 0, pan: 0, fx: []}, tracks: Array.from({length: 65}, (_, i) => ({...track, id: 't' + i}))
+};
+assert.deepEqual(mod.parseProjectPayload(JSON.stringify({app: 'x', version: 1, project})), project);
+assert.deepEqual(mod.parseProjectPayload(JSON.stringify(project)), project);
+for (const invalid of [
+    [], {project: {}}, {project: {tracks: [{notes: []}]}}, {...project, master: null},
+    {...project, tracks: [{...track, notes: [null]}]}, {...project, tracks: [{...track, eq: null}]},
+    {...project, tracks: [{...track, audio: [null]}]}
+]) assert.throws(() => mod.parseProjectPayload(JSON.stringify(invalid)), /Invalid Plus project structure/);
 
 const files = [
     {id: 'a', kind: 'Json', name: 'GME+·同名'},

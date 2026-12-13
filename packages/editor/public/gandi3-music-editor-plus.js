@@ -10860,7 +10860,8 @@ const UI = (() => {
                 this.flash('当前宿主不能打开作品里的文件');
                 return;
             }
-            Promise.resolve(fn(id, this)).then(() => {
+            Promise.resolve(fn(id, this)).then(opened => {
+                if (opened === false) return;
                 this.closeDrawers();
                 this.flash('工程已打开');
             }).catch(error => this.flash('打开失败：' + ((error && error.message) || error)));
@@ -10877,6 +10878,7 @@ const UI = (() => {
         /* ---------------- 工程 ---------------- */
 
         setProject(project) {
+            this.cancelPendingPlay();
             this.engine.stop(false);
             this.playing = false;
             this.stopFrame();

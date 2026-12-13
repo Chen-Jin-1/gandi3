@@ -25,4 +25,12 @@ assert.equal(mod.shouldSkipPlusCache('song:a'), true);
 assert.equal(mod.shouldSkipPlusCache('song:a'), false);
 assert.equal(mod.hasPlusDraft('song:b'), true);
 
+const soundKey = mod.plusSoundSessionKey('sprite', 'saved-item-id');
+mod.savePlusDraft(soundKey, {json: 'edited', fileId: 'project-file'});
+assert.deepEqual(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'saved-item-id')),
+    {json: 'edited', fileId: 'project-file'});
+assert.equal(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'other-item-id')), undefined);
+assert.equal(mod.plusSoundSessionKey('sprite', null), 'target:sprite');
+assert.notEqual(mod.newPlusDraftKey('sprite'), mod.newPlusDraftKey('sprite'));
+
 console.log('Gandi3 音乐编辑器 Plus 会话草稿测试通过');

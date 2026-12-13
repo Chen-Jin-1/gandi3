@@ -106,12 +106,16 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
             const cached = loadPlusDraft(cacheKey);
             // 草稿是自己写的完整快照，必须无损恢复；deserialize 会补默认值、截断音高。
             let initial = Model.applyTemplate('blank');
+            let restoredFileId: string | null = null;
             if (cached) {
-                try { initial = parseProjectPayload(cached.json); } catch { /* 坏草稿退回空白 */ }
+                try {
+                    initial = parseProjectPayload(cached.json);
+                    restoredFileId = cached.fileId;
+                } catch { /* 坏草稿退回空白，不继承原文件绑定。 */ }
             }
             const ui = new gmw.UI.Workshop({host: hostRef.current, project: initial});
             uiRef.current = ui;
-            fileIdRef.current = cached?.fileId ?? null;
+            fileIdRef.current = restoredFileId;
 
             const projectFiles = () => currentFiles().filter(isProjectFile);
 
@@ -163,17 +167,24 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                     name: projectTitleOf(file),
                     size: file.size || 0
                 })),
-                openProjectById: (id: string) => {
+                openProjectById: (id: string): boolean => {
                     try {
                         const json = readFileById(id);
-                        if (!json) { toast.warn(i18nT('找不到这个工程')); return; }
-                        // 先解包/校验，失败时不碰当前工程和文件绑定。
-                        const project = parseProjectPayload(json);
+                        if (!json) { toast.warn(i18nT('找不到这个工程')); return false; }
+                        let project: ReturnType<typeof parseProjectPayload>;
+                        try {
+                            project = parseProjectPayload(json);
+                        } catch {
+                            toast.warn(i18nT('文件不是有效的 Plus 工程。'));
+                            return false;
+                        }
                         ui.setProject(project);
                         fileIdRef.current = id;
                         toast.success(i18nT('已打开工程'));
+                        return true;
                     } catch (error) {
                         toast.warn(i18nT('工程文件打不开：') + ((error as Error)?.message || error));
+                        return false;
                     }
                 },
                 downloadProject: () => download(

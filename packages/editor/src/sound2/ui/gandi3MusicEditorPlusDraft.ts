@@ -6,6 +6,14 @@ export type PlusDraft = {json: string; fileId: string | null};
 
 const drafts = new Map<string, PlusDraft>();
 const skipCache = new Set<string>();
+let draftSequence = 0;
+
+/** Only use the persisted VM sound item ID, never the sound bank's playback ID. */
+export const plusSoundSessionKey = (targetId?: string | null, soundItemId?: string | null): string =>
+    targetId ? (soundItemId ? `sound:${targetId}:${soundItemId}` : `target:${targetId}`) : 'default';
+
+export const newPlusDraftKey = (targetId?: string | null): string =>
+    `draft:${targetId || ''}:${++draftSequence}`;
 
 const keyOf = (key?: string | null): string => key || 'default';
 

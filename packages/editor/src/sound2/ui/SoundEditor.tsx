@@ -95,7 +95,7 @@ import RecordModal from '@/sound/RecordModal';
 
 import SoundList, {type SoundListItem} from './SoundList';
 import Gandi3MusicEditorPlus from './Gandi3MusicEditorPlus';
-import {hasPlusDraft, resetPlusDraft} from './gandi3MusicEditorPlusDraft';
+import {hasPlusDraft, newPlusDraftKey, plusSoundSessionKey, resetPlusDraft} from './gandi3MusicEditorPlusDraft';
 import {listPlaceOf, setListPlace} from './listPlace';
 import {setSoundClipboard, soundClipboard} from '../clipboard';
 import TransportBar, {type EditorShape} from './Transport';
@@ -383,25 +383,17 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     // Plus 草稿按「角色 + 当前乐曲」分开；普通乐曲之间不串工程。
     const [plusKey, setPlusKey] = useState('');
     const [plusMounted, setPlusMounted] = useState(false);
-    const plusSeq = useRef(0);
+    const selectedSoundItemId = targetId && !fileMode ? soundItemId(targetId, selected) : null;
 
     useEffect(() => {
         // 第一次进 Plus 才加载 573KB 脚本；之后常驻，保留会话状态。
         if (shape === 'plus') setPlusMounted(true);
     }, [shape]);
 
+    const plusFileId = fileMode ? fileSource?.id : undefined;
     useEffect(() => {
-        setPlusKey(targetId ? `target:${targetId}` : 'default');
-    }, [targetId]);
-
-    useEffect(() => {
-        if (fileMode && fileSource) setPlusKey(`file:${fileSource.id}`);
-    }, [fileMode, fileSource?.id]);
-
-    useEffect(() => {
-        if (!targetId || fileMode) return;
-        setPlusKey(`sound:${targetId}:${soundItemId(targetId, selected)}`);
-    }, [targetId, selected, fileMode]);
+        setPlusKey(plusFileId ? `file:${plusFileId}` : plusSoundSessionKey(targetId, selectedSoundItemId));
+    }, [targetId, selectedSoundItemId, plusFileId]);
     /* 走带条上那个跟随键要画出开没开；真正读这个值的是编曲台和卷帘。 */
     const follow = useFollowing();
     const [history, setHistory] = useState<History | null>(null);
@@ -1939,8 +1931,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
             clearMediaSource('audio');
             if (audioSource() !== null) return;
         }
-        const soundKey = targetId ? soundIdOf(targetId, index) : '';
-        setPlusKey(soundKey ? `sound:${targetId}:${soundKey}` : '');
+        setPlusKey(plusSoundSessionKey(targetId, soundItemId(targetId, index)));
         setCurrentAsset(targetId, 'sound', index);
         setNavBack(false);
         navigated.current = true;
@@ -2174,8 +2165,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         /* 新建的曲子不该继承上一次导入的文件名。 */
         draftName.current = '';
         draftFolder.current = listPlaceOf(targetId);
-        plusSeq.current += 1;
-        setPlusKey(`draft:${targetId || ''}:${plusSeq.current}`);
+        setPlusKey(newPlusDraftKey(targetId));
         setHistory(createHistory({kind: 'score', score: fresh}));
         setTrackId(fresh.tracks[0]?.id ?? null);
         setPicked(new Set());
@@ -2193,7 +2183,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     /** 新建乐曲后直接落到 Plus 标签页，不先进原编曲页。 */
     const onNewScorePlus = useCallback(() => {
         // 有未保存的 Plus 草稿时先问，不能静默丢掉。
-        const currentKey = plusKey || (targetId ? `target:${targetId}` : 'default');
+        const currentKey = plusKey || plusSoundSessionKey(targetId, selectedSoundItemId);
         if (hasPlusDraft(currentKey)
             && !window.confirm(i18nT('当前 Plus 有未保存的草稿，新建会丢弃它，继续？'))) {
             return;
@@ -2201,7 +2191,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         resetPlusDraft(currentKey);
         onNewScore();
         setShape('plus');
-    }, [onNewScore, plusKey, targetId]);
+    }, [onNewScore, plusKey, targetId, selectedSoundItemId]);
 
     /* ---- 检查器 ------------------------------------------------------- */
 
@@ -3468,7 +3458,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                         }}
                     >
                         {/* 常驻挂载：切波形/频谱再回来时，撤销栈、循环区、导出选项都还在。 */}
-                        <Gandi3MusicEditorPlus targetId={targetId} active={shape === 'plus'} sessionKey={plusKey || (targetId ? `target:${targetId}` : 'default')} />
+                        <Gandi3MusicEditorPlus targetId={targetId} active={shape === 'plus'} sessionKey={plusKey || plusSoundSessionKey(targetId, selectedSoundItemId)} />
                     </div>
                 ) : null}
 
