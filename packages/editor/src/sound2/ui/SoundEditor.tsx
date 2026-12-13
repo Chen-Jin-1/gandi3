@@ -95,7 +95,7 @@ import RecordModal from '@/sound/RecordModal';
 
 import SoundList, {type SoundListItem} from './SoundList';
 import Gandi3MusicEditorPlus from './Gandi3MusicEditorPlus';
-import {hasPlusDraft, newPlusDraftKey, plusSoundSessionKey, resetPlusDraft} from './gandi3MusicEditorPlusDraft';
+import {bindPlusDraftToSound, newPlusDraftKey, plusSoundSessionKey} from './gandi3MusicEditorPlusDraft';
 import {listPlaceOf, setListPlace} from './listPlace';
 import {setSoundClipboard, soundClipboard} from '../clipboard';
 import TransportBar, {type EditorShape} from './Transport';
@@ -382,6 +382,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     const [shape, setShape] = useState<EditorShape>('wave');
     // Plus 草稿按「角色 + 当前乐曲」分开；普通乐曲之间不串工程。
     const [plusKey, setPlusKey] = useState('');
+    const plusDraftKey = useRef<string | null>(null);
     const [plusMounted, setPlusMounted] = useState(false);
     const selectedSoundItemId = targetId && !fileMode ? soundItemId(targetId, selected) : null;
 
@@ -392,6 +393,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
 
     const plusFileId = fileMode ? fileSource?.id : undefined;
     useEffect(() => {
+        if (!plusFileId && draft.current && plusDraftKey.current) return;
         setPlusKey(plusFileId ? `file:${plusFileId}` : plusSoundSessionKey(targetId, selectedSoundItemId));
     }, [targetId, selectedSoundItemId, plusFileId]);
     /* 走带条上那个跟随键要画出开没开；真正读这个值的是编曲台和卷帘。 */
@@ -1488,6 +1490,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         try {
             if (draft.current && doc.kind === 'score') {
                 const fresh = doc.score;
+                const sessionKey = plusDraftKey.current;
                 /*
                  * **建曲子的那一刻就落进工程**，不等渲染。
                  *
@@ -1521,6 +1524,9 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                 /* 落地了，从此跟着资源走。 */
                 draft.current = false;
                 markPromoted(targetId, at);
+                const itemId = soundItemId(targetId, at);
+                if (sessionKey && itemId) bindPlusDraftToSound(targetId, itemId, sessionKey);
+                if (plusDraftKey.current === sessionKey) plusDraftKey.current = null;
                 setCurrentAsset(targetId, 'sound', at);
                 setAssetSeq(v => v + 1);
                 toastOk(render ? i18nT('已渲染并保存为新声音') : i18nT('已保存为新声音'));
@@ -2077,6 +2083,8 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
             /* 记住原文件名：再导出去时还叫这个，而不是一律「乐曲.mid」。 */
             draftName.current = file.name.replace(/\.(midi?|MIDI?)$/, '') || i18nT('乐曲');
             draftFolder.current = folder;
+            plusDraftKey.current = newPlusDraftKey(targetId);
+            setPlusKey(plusDraftKey.current);
             setHistory(createHistory({kind: 'score', score: fresh}));
             setTrackId(fresh.tracks[0]?.id ?? null);
             setPicked(new Set());
@@ -2165,7 +2173,8 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         /* 新建的曲子不该继承上一次导入的文件名。 */
         draftName.current = '';
         draftFolder.current = listPlaceOf(targetId);
-        setPlusKey(newPlusDraftKey(targetId));
+        plusDraftKey.current = newPlusDraftKey(targetId);
+        setPlusKey(plusDraftKey.current);
         setHistory(createHistory({kind: 'score', score: fresh}));
         setTrackId(fresh.tracks[0]?.id ?? null);
         setPicked(new Set());
@@ -2180,18 +2189,11 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     const onNewScoreRef = useRef(onNewScore);
     onNewScoreRef.current = onNewScore;
 
-    /** 新建乐曲后直接落到 Plus 标签页，不先进原编曲页。 */
+    /** 新曲使用自己的草稿，不影响声音库里上一首曲子。 */
     const onNewScorePlus = useCallback(() => {
-        // 有未保存的 Plus 草稿时先问，不能静默丢掉。
-        const currentKey = plusKey || plusSoundSessionKey(targetId, selectedSoundItemId);
-        if (hasPlusDraft(currentKey)
-            && !window.confirm(i18nT('当前 Plus 有未保存的草稿，新建会丢弃它，继续？'))) {
-            return;
-        }
-        resetPlusDraft(currentKey);
         onNewScore();
         setShape('plus');
-    }, [onNewScore, plusKey, targetId, selectedSoundItemId]);
+    }, [onNewScore]);
 
     /* ---- 检查器 ------------------------------------------------------- */
 
@@ -3449,13 +3451,8 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                 <div className="s2-canvas-host">{stage}</div>
                 {currentKind === 'score' && plusMounted ? (
                     <div
-                        style={{
-                            position: 'absolute',
-                            inset: 0,
-                            zIndex: 4,
-                            visibility: shape === 'plus' ? 'visible' : 'hidden',
-                            pointerEvents: shape === 'plus' ? 'auto' : 'none'
-                        }}
+                        className={`s2-plus-workshop${shape === 'plus' ? ' is-active' : ''}`}
+                        ref={node => { if (node) node.inert = shape !== 'plus'; }}
                     >
                         {/* 常驻挂载：切波形/频谱再回来时，撤销栈、循环区、导出选项都还在。 */}
                         <Gandi3MusicEditorPlus targetId={targetId} active={shape === 'plus'} sessionKey={plusKey || plusSoundSessionKey(targetId, selectedSoundItemId)} />

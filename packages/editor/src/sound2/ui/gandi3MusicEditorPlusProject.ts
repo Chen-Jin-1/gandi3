@@ -3,6 +3,8 @@
  * Gandi3 Music Editor Plus project files: saved as Gandi JSON files so they
  * travel with the work file instead of living in a browser-only store.
  */
+import type {PlusSample} from './gandi3MusicEditorPlusDraft';
+
 export const PROJECT_PREFIX = 'GME+·'; // @i18n-ignore
 
 export type ProjectFileLike = {id?: string; kind: string; name: string};
@@ -36,8 +38,7 @@ const isTrack = (track: unknown): boolean => isObject(track)
     && (track.drumSamples === undefined || (isObject(track.drumSamples) && Object.values(track.drumSamples).every(isString)));
 
 /** Unwrap exports and check the shape before handing it to the live Workshop. Do not normalize valid data. */
-export const parseProjectPayload = (json: string): Record<string, unknown> => {
-    const data: unknown = JSON.parse(json);
+const validatedProject = (data: unknown): Record<string, unknown> => {
     const project = isObject(data) && 'project' in data ? data.project : data;
     if (!isObject(project) || !isString(project.title) || !isString(project.author)
         || ![project.bpm, project.bars, project.beatsPerBar].every(value => isNumber(value) && value > 0)
@@ -47,6 +48,43 @@ export const parseProjectPayload = (json: string): Record<string, unknown> => {
         throw new Error('Invalid Plus project structure');
     }
     return project;
+};
+
+export const parseProjectPayload = (json: string): Record<string, unknown> => validatedProject(JSON.parse(json));
+
+/** Portable exports store each source sample once, alongside the original project envelope. */
+export const encodeProjectSamples = (json: string, samples: Map<string, PlusSample>): string => {
+    if (!samples.size) return json;
+    const entries = Array.from(samples, ([id, {bytes, name}]) => {
+        const source = new Uint8Array(bytes);
+        let binary = '';
+        for (let i = 0; i < source.length; i += 0x4000) {
+            binary += String.fromCharCode(...source.subarray(i, i + 0x4000));
+        }
+        return {id, name, data: btoa(binary)};
+    });
+    return JSON.stringify({...JSON.parse(json), samples: entries});
+};
+
+export const parseProjectDocument = (json: string): {project: Record<string, unknown>; samples: Map<string, PlusSample>} => {
+    const data: unknown = JSON.parse(json);
+    const project = validatedProject(data);
+    const samples = new Map<string, PlusSample>();
+    if (isObject(data) && 'project' in data && data.samples !== undefined) {
+        if (!Array.isArray(data.samples)) throw new Error('Invalid Plus sample list');
+        for (const item of data.samples as unknown[]) {
+            if (!isObject(item) || typeof item.id !== 'string' || !item.id || samples.has(item.id)
+                || typeof item.name !== 'string' || typeof item.data !== 'string' || !item.data) {
+                throw new Error('Invalid Plus sample entry');
+            }
+            const binary = atob(item.data);
+            if (!binary.length) throw new Error('Invalid Plus sample bytes');
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < bytes.length; i += 1) bytes[i] = binary.charCodeAt(i);
+            samples.set(item.id, {bytes: bytes.buffer, name: item.name});
+        }
+    }
+    return {project, samples};
 };
 
 const ILLEGAL_FILENAME = /[\\/:*?"<>|\u0000-\u001f]/g; // @i18n-ignore
@@ -91,7 +129,7 @@ export const uniqueProjectName = (title: string, files: ProjectFileLike[]): stri
     return `${base} ${Date.now()}`;
 };
 
-export type ExportRange = {from: number; to: number};
+export type ExportRange = {from: number; to: number; loopOnly?: true};
 
 /** 勾了“只导出循环区”就用 loop，否则整首；非法值回退到整首。 */
 export const exportRangeFor = (
@@ -103,8 +141,8 @@ export const exportRangeFor = (
     if (!onlyLoop || !loop || !loop.on) return {from: 0, to: total};
     const start = Number(loop.start);
     const end = Number(loop.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-        return {from: 0, to: total};
-    }
-    return {from: Math.max(0, start), to: Math.min(total, end)};
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return {from: 0, to: total};
+    const from = Math.max(0, start);
+    const to = Math.min(total, end);
+    return from < to ? {from, to, loopOnly: true} : {from: 0, to: total};
 };

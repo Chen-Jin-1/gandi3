@@ -15,16 +15,6 @@ mod.savePlusDraft('song:a', {json: 'A', fileId: 'fa'});
 mod.savePlusDraft('song:b', {json: 'B', fileId: null});
 assert.equal(mod.loadPlusDraft('song:a')?.json, 'A');
 assert.equal(mod.loadPlusDraft('song:b')?.json, 'B');
-assert.equal(mod.hasPlusDraft('song:a'), true);
-assert.equal(mod.hasPlusDraft('song:missing'), false);
-
-// 新建 Plus：旧 key 的草稿清掉，且下一次卸载不许把它写回。
-mod.resetPlusDraft('song:a');
-assert.equal(mod.hasPlusDraft('song:a'), false);
-assert.equal(mod.shouldSkipPlusCache('song:a'), true);
-assert.equal(mod.shouldSkipPlusCache('song:a'), false);
-assert.equal(mod.hasPlusDraft('song:b'), true);
-
 const soundKey = mod.plusSoundSessionKey('sprite', 'saved-item-id');
 mod.savePlusDraft(soundKey, {json: 'edited', fileId: 'project-file'});
 assert.deepEqual(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'saved-item-id')),
@@ -32,5 +22,16 @@ assert.deepEqual(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'saved-item
 assert.equal(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'other-item-id')), undefined);
 assert.equal(mod.plusSoundSessionKey('sprite', null), 'target:sprite');
 assert.notEqual(mod.newPlusDraftKey('sprite'), mod.newPlusDraftKey('sprite'));
+
+const newKey = mod.newPlusDraftKey('sprite');
+assert.equal(mod.loadPlusDraft(newKey), undefined);
+assert.equal(mod.loadPlusDraft(soundKey)?.json, 'edited', 'starting a different song must leave the existing draft intact');
+// Promotion can happen while the draft is still mounted, even before it has a cached snapshot.
+mod.bindPlusDraftToSound('sprite', 'promoted-item', newKey);
+assert.equal(mod.plusSoundSessionKey('sprite', 'promoted-item'), newKey, 'promotion must not remount the Workshop');
+mod.savePlusDraft(newKey, {json: 'new song', fileId: 'new-project'});
+assert.deepEqual(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'promoted-item')),
+    {json: 'new song', fileId: 'new-project'});
+assert.equal(mod.loadPlusDraft(mod.plusSoundSessionKey('other-sprite', 'promoted-item')), undefined);
 
 console.log('Gandi3 音乐编辑器 Plus 会话草稿测试通过');

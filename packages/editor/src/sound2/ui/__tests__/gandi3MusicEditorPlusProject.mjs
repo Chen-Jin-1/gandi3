@@ -55,9 +55,20 @@ assert.equal(mod.uniqueProjectName('同名', files), 'GME+·同名 2');
 assert.equal(mod.uniqueProjectName('新曲', files), 'GME+·新曲');
 
 assert.deepEqual(mod.exportRangeFor(false, {on: true, start: 4, end: 8}, 32), {from: 0, to: 32});
-assert.deepEqual(mod.exportRangeFor(true, {on: true, start: 4, end: 8}, 32), {from: 4, to: 8});
+assert.deepEqual(mod.exportRangeFor(true, {on: true, start: 4, end: 8}, 32), {from: 4, to: 8, loopOnly: true});
 assert.deepEqual(mod.exportRangeFor(true, {on: false, start: 4, end: 8}, 32), {from: 0, to: 32});
 assert.deepEqual(mod.exportRangeFor(true, {on: true, start: 8, end: 4}, 32), {from: 0, to: 32});
-assert.deepEqual(mod.exportRangeFor(true, {on: true, start: 4, end: 99}, 32), {from: 4, to: 32});
+assert.deepEqual(mod.exportRangeFor(true, {on: true, start: 4, end: 99}, 32), {from: 4, to: 32, loopOnly: true});
+
+assert.deepEqual(mod.exportRangeFor(true, {on: true, start: 48, end: 64}, 32), {from: 0, to: 32});
+const sample = Uint8Array.of(0, 127, 128, 255);
+const encoded = mod.encodeProjectSamples(JSON.stringify({app: 'x', version: 1, project}),
+    new Map([['imported', {name: 'sample.wav', bytes: sample.buffer}]]));
+const reopened = mod.parseProjectDocument(encoded);
+assert.deepEqual(reopened.project, project);
+assert.equal(reopened.samples.get('imported').name, 'sample.wav');
+assert.deepEqual(new Uint8Array(reopened.samples.get('imported').bytes), sample);
+assert.equal(mod.parseProjectDocument(JSON.stringify({project})).samples.size, 0);
+assert.throws(() => mod.parseProjectDocument(JSON.stringify({project, samples: [{id: 'bad', name: '', data: '!'}]})));
 
 console.log('Gandi3 音乐编辑器 Plus 工程/导出测试通过');

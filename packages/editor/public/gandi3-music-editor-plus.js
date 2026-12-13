@@ -1438,32 +1438,38 @@ const Midi = (() => {
 
     /* ---------- 读入 ---------- */
 
-    const readVlq = (bytes, pos) => {
+    const readVlq = (bytes, pos, end) => {
         let value = 0;
         let p = pos;
         for (let i = 0; i < 4; i += 1) {
+            if (p >= end) throw new Error('MIDI 轨道数据不完整');
             const b = bytes[p++];
             value = (value << 7) | (b & 0x7f);
-            if (!(b & 0x80)) break;
+            if (!(b & 0x80)) return {value, pos: p};
         }
-        return {value, pos: p};
+        throw new Error('MIDI 事件长度无效');
     };
 
     const parse = input => {
         const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
         const text = String.fromCharCode.apply(null, Array.prototype.slice.call(bytes, 0, 4));
         if (text !== 'MThd') throw new Error('不是 MIDI 文件');
-        const headerLen = (bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7];
+        if (bytes.length < 14) throw new Error('MIDI 文件头不完整');
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const headerLen = view.getUint32(4);
+        if (headerLen < 6 || headerLen > bytes.length - 8) throw new Error('MIDI 文件头长度无效');
         let pos = 8 + headerLen;
         const format = (bytes[8] << 8) | bytes[9];
         const division = ((bytes[12] << 8) | bytes[13]) || 480;
         const parsedTracks = [];
         let bpm = 120;
 
-        while (pos + 8 <= bytes.length) {
+        while (pos < bytes.length) {
+            if (bytes.length - pos < 8) throw new Error('MIDI 区块头不完整');
             const id = String.fromCharCode(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
-            const len = (bytes[pos + 4] << 24) | (bytes[pos + 5] << 16) | (bytes[pos + 6] << 8) | bytes[pos + 7];
+            const len = view.getUint32(pos + 4);
             pos += 8;
+            if (len > bytes.length - pos) throw new Error('MIDI 区块长度超过文件范围');
             const end = pos + len;
             if (id !== 'MTrk') {
                 pos = end;
@@ -1478,28 +1484,32 @@ const Midi = (() => {
             const notes = [];
             let drumChannel = false;
             while (p < end) {
-                const delta = readVlq(bytes, p);
+                const delta = readVlq(bytes, p, end);
                 tick += delta.value;
                 p = delta.pos;
-                let byte = bytes[p];
+                if (p >= end) throw new Error('MIDI 事件不完整');
+                const byte = bytes[p];
                 if (byte === 0xff) {
                     p += 1;
+                    if (p >= end) throw new Error('MIDI 元事件不完整');
                     const type = bytes[p++];
-                    const length = readVlq(bytes, p);
+                    const length = readVlq(bytes, p, end);
                     p = length.pos;
-                    const data = bytes.slice(p, p + length.value);
-                    if (type === 0x51 && data.length >= 3) {
-                        const us = (data[0] << 16) | (data[1] << 8) | data[2];
-                        if (format === 1 || bpm === 120) bpm = Math.round(60000000 / us);
+                    if (length.value > end - p) throw new Error('MIDI 元事件长度超过轨道范围');
+                    if (type === 0x51 && length.value >= 3) {
+                        const us = (bytes[p] << 16) | (bytes[p + 1] << 8) | bytes[p + 2];
+                        if (us && (format === 1 || bpm === 120)) bpm = Math.round(60000000 / us);
                     } else if (type === 0x03) {
-                        name = String.fromCharCode.apply(null, Array.prototype.slice.call(data));
+                        name = String.fromCharCode(...bytes.subarray(p, p + Math.min(length.value, 120)));
                     }
                     p += length.value;
+                    if (type === 0x2f) break;
                     continue;
                 }
                 if (byte === 0xf0 || byte === 0xf7) {
                     p += 1;
-                    const length = readVlq(bytes, p);
+                    const length = readVlq(bytes, p, end);
+                    if (length.value > end - length.pos) throw new Error('MIDI 系统事件长度超过轨道范围');
                     p = length.pos + length.value;
                     continue;
                 }
@@ -1509,6 +1519,11 @@ const Midi = (() => {
                 }
                 if ((status & 0x0f) === 9) drumChannel = true;
                 const high = status & 0xf0;
+                if (high < 0x80 || high > 0xe0) throw new Error('MIDI 通道事件状态无效');
+                const count = high === 0xc0 || high === 0xd0 ? 1 : 2;
+                if (p + count > end || bytes[p] >= 0x80 || (count === 2 && bytes[p + 1] >= 0x80)) {
+                    throw new Error('MIDI 通道事件数据无效');
+                }
                 if (high === 0x90 || high === 0x80) {
                     const pitch = bytes[p++];
                     const vel = bytes[p++];
@@ -2559,6 +2574,21 @@ const Engine = (() => {
         };
     };
 
+    const sampleIds = project => {
+        const ids = new Set();
+        project.tracks.forEach(track => {
+            (track.audio || []).forEach(clip => { if (clip.sampleId) ids.add(clip.sampleId); });
+            Object.values(track.drumSamples || {}).forEach(id => { if (id) ids.add(id); });
+        });
+        return [...ids];
+    };
+
+    const renderTracks = (project, onlyTrackId) => {
+        const solo = !onlyTrackId && project.tracks.some(track => track.solo);
+        return project.tracks.filter(track => !track.mute && (onlyTrackId
+            ? track.id === onlyTrackId : !solo || track.solo));
+    };
+
     class MusicEngine {
         constructor() {
             this.ac = null;
@@ -2579,6 +2609,7 @@ const Engine = (() => {
             this.project = null;
             this.activeSources = [];
             this.buffers = new Map();
+            this.projectSamples = new Map();
             this.masterVolume = 0.85;
         }
 
@@ -2626,16 +2657,27 @@ const Engine = (() => {
             if (this.ac && this.ac.state === 'suspended') this.ac.resume();
         }
 
+        replaceProjectSamples(records) {
+            this.projectSamples = new Map(records);
+            this.buffers.clear();
+        }
+
+        sampleRecord(id) {
+            return this.projectSamples.get(id) || Samples.get(id);
+        }
+
         // 从采样仓库取出字节并解码成 AudioBuffer（同一份 buffer 可跨 Context 用）
         async ensureSample(id) {
             if (!id) return null;
             if (this.buffers.has(id)) return this.buffers.get(id);
-            const record = await Samples.get(id);
-            if (!record || !record.bytes) return null;
+            const session = this.projectSamples;
+            const record = await this.sampleRecord(id);
+            if (session !== this.projectSamples || !record || !record.bytes) return null;
             const ac = this.ensure();
             try {
                 const copy = record.bytes.slice ? record.bytes.slice(0) : record.bytes;
                 const buffer = await ac.decodeAudioData(copy);
+                if (session !== this.projectSamples) return null;
                 this.buffers.set(id, buffer);
                 return buffer;
             } catch (error) {
@@ -2645,16 +2687,7 @@ const Engine = (() => {
         }
 
         async loadSamples(project) {
-            const ids = [];
-            project.tracks.forEach(track => {
-                (track.audio || []).forEach(clip => {
-                    if (clip.sampleId && ids.indexOf(clip.sampleId) < 0) ids.push(clip.sampleId);
-                });
-                Object.keys(track.drumSamples || {}).forEach(key => {
-                    const id = track.drumSamples[key];
-                    if (id && ids.indexOf(id) < 0) ids.push(id);
-                });
-            });
+            const ids = sampleIds(project);
             let loaded = 0;
             for (let i = 0; i < ids.length; i += 1) {
                 const buffer = await this.ensureSample(ids[i]);
@@ -2670,38 +2703,27 @@ const Engine = (() => {
             const dest = this.busFor(track, graph);
             if (!dest) return;
             const beatSeconds = 60 / (this.currentBpm || 120);
-            const offset = Math.min(Math.max(0, clip.offset), Math.max(0, buffer.duration - 0.01));
-            const available = Math.max(0.02, buffer.duration - offset);
+            const offset = Math.max(0, clip.offset || 0);
+            const available = buffer.duration - offset;
+            if (available <= 0) return;
             // clip.dur 是拍；maxDuration 也是拍（循环区剩下的部分）
-            const wanted = Math.max(0.02, clip.dur * beatSeconds);
-            const limit = maxDuration == null ? Infinity : Math.max(0.02, maxDuration * beatSeconds);
-            const duration = Math.max(0.02, Math.min(wanted, available, limit));
+            const wanted = clip.dur * beatSeconds;
+            const limit = maxDuration == null ? Infinity : maxDuration * beatSeconds;
+            const duration = Math.min(wanted, available, limit);
+            if (duration <= 0) return;
             const clipGain = ac.createGain ? ac.createGain() : null;
             if (clipGain) {
                 clipGain.gain.value = clip.gain == null ? 1 : Core.clamp(Number(clip.gain), 0, 2);
                 clipGain.connect(dest.gain);
             }
-            let played = 0;
-            let index = 0;
-            while (played < duration - 0.001 && index < 256) {
-                const seg = Math.min(available, duration - played);
-                if (seg <= 0.01) break;
-                const source = ac.createBufferSource();
-                source.buffer = buffer;
-                source.connect(clipGain || dest.gain);
-                const startOffset = index === 0 ? offset : 0;
-                try {
-                    source.start(when + played, startOffset, seg);
-                } catch (error) {
-                    try { source.start(when + played, startOffset); } catch (e) { /* 忽略 */ }
-                }
-                this.activeSources.push({
-                    endTime: when + played + seg + 0.1,
-                    stop: time => { try { source.stop(time); } catch (e) { /* 忽略 */ } }
-                });
-                played += seg;
-                index += 1;
-            }
+            const source = ac.createBufferSource();
+            source.buffer = buffer;
+            source.connect(clipGain || dest.gain);
+            source.start(when, offset, duration);
+            if (!graph) this.activeSources.push({
+                endTime: when + duration + 0.1,
+                stop: time => { try { source.stop(time); } catch (error) { /* 已经结束 */ } }
+            });
         }
 
         setMasterVolume(value) {
@@ -2809,7 +2831,7 @@ const Engine = (() => {
                                 source.connect(dest.gain);
                             }
                             source.start(when);
-                            this.activeSources.push({
+                            if (!graph) this.activeSources.push({
                                 endTime: when + buffer.duration + 0.1,
                                 stop: time => { try { source.stop(time); } catch (e) { /* 忽略 */ } }
                             });
@@ -2820,7 +2842,7 @@ const Engine = (() => {
                 }
                 else {
                     const source = scheduleSynth(ac, dest.gain, inst, freq, when, dur, note.vel, null);
-                    this.activeSources.push(source);
+                    if (!graph) this.activeSources.push(source);
                 }
             } catch (error) {
                 // 单个音出错不该打断整段播放
@@ -3040,14 +3062,14 @@ const Engine = (() => {
             const sampleRate = opts.sampleRate || 44100;
             const bpm = project.bpm;
             const total = Model.totalBeats(project);
-            const fromBeat = Math.max(0, Number(opts.fromBeat) || 0);
+            const fromBeat = Core.clamp(Number(opts.fromBeat) || 0, 0, total);
             const toBeat = Math.min(total, opts.toBeat == null ? total : Number(opts.toBeat));
-            const span = Math.max(0.25, toBeat - fromBeat);
-            const tail = opts.tail == null ? 1.6 : opts.tail;
-            const seconds = Core.beatToTime(span, bpm) + tail;
+            if (!(toBeat > fromBeat)) return Promise.reject(new Error('导出范围为空'));
+            const tail = opts.tail == null ? 1.6 : Math.max(0, opts.tail);
+            const seconds = Core.beatToTime(toBeat - fromBeat, bpm) + tail;
             const Ctor = typeof window !== 'undefined' && (window.OfflineAudioContext || window.webkitOfflineAudioContext);
             if (!Ctor) return Promise.reject(new Error('这个浏览器不支持离线渲染'));
-            const ac = new Ctor(2, Math.ceil(seconds * sampleRate), sampleRate);
+            const ac = new Ctor(2, Math.max(1, Math.ceil(seconds * sampleRate - 1e-8)), sampleRate);
             const noise = makeNoise(ac, 2);
             const master = ac.createGain();
             master.gain.value = project.master.vol == null ? 0.85 : project.master.vol;
@@ -3080,63 +3102,56 @@ const Engine = (() => {
             send.connect(reverb);
             reverb.connect(master);
 
-            const anySolo = project.tracks.some(t => t.solo);
             const graph = {ac, buses: new Map(), noise};
-            project.tracks.forEach(track => {
-                if (opts.onlyTrackId && track.id !== opts.onlyTrackId) return;
-                const bus = buildTrackChain(ac, track, master, send, bpm);
-                // 分轨导出时不看别的轨的 solo
-                const audible = opts.onlyTrackId ? !track.mute : (!track.mute && (!anySolo || track.solo));
-                bus.gain.gain.value = audible ? track.vol : 0;
-                if (bus.panner.pan) bus.panner.pan.value = track.pan || 0;
-                bus.low.gain.value = track.eq.low || 0;
-                bus.mid.gain.value = track.eq.mid || 0;
-                bus.high.gain.value = track.eq.high || 0;
-                bus.send.gain.value = track.sendOn === false ? 0 : (track.send == null ? 0.1 : track.send);
-                graph.buses.set(track.id, bus);
-            });
-
-            const anySoloTrack = project.tracks.some(t => t.solo);
-            project.tracks.forEach(track => {
-                if (opts.onlyTrackId && track.id !== opts.onlyTrackId) return;
-                const bus = graph.buses.get(track.id);
-                if (!bus) return;
-                const audible = opts.onlyTrackId ? !track.mute : (!track.mute && (!anySoloTrack || track.solo));
-                (track.automation || []).forEach(auto => {
-                    const points = (auto.points || []).slice().sort((a, b) => a.beat - b.beat);
-                    if (!points.length) return;
-                    const param = auto.target === 'vol' ? bus.gain.gain
-                        : auto.target === 'pan' ? (bus.panner && bus.panner.pan)
-                            : auto.target === 'send' ? bus.send.gain : null;
-                    if (!param) return;
-                    const startValue = auto.target === 'vol' && !audible ? 0 : points[0].value;
-                    param.setValueAtTime(startValue, 0);
-                    points.forEach(point => {
-                        const time = Core.beatToTime(Math.max(0, point.beat - fromBeat), bpm);
-                        if (time > 0) param.linearRampToValueAtTime(point.value, time);
-                    });
-                });
-            });
-
-            project.tracks.forEach(track => {
-                if (opts.onlyTrackId && track.id !== opts.onlyTrackId) return;
-                (track.audio || []).forEach(clip => {
-                    if (clip.start < fromBeat - 1e-6 || clip.start >= toBeat) return;
-                    this.scheduleAudio(track, clip, Core.beatToTime(clip.start - fromBeat, bpm), graph);
-                });
-            });
-
+            const selected = renderTracks(project, opts.onlyTrackId);
+            const beatTime = beat => Core.beatToTime(beat - fromBeat, bpm);
+            const overlap = item => {
+                const start = Math.max(item.start, fromBeat);
+                const end = Math.min(item.start + item.dur, toBeat);
+                return end > start ? {start, dur: end - start} : null;
+            };
             const savedBpm = this.currentBpm;
             this.currentBpm = bpm;
-            project.tracks.forEach(track => {
-                if (opts.onlyTrackId && track.id !== opts.onlyTrackId) return;
-                track.notes.forEach(note => {
-                    if (note.start < fromBeat - 1e-6 || note.start >= toBeat) return;
-                    const when = Core.beatToTime(note.start - fromBeat, bpm);
-                    this.voice(track, note, when, graph);
+            try {
+                selected.forEach(track => {
+                    const bus = buildTrackChain(ac, track, master, send, bpm);
+                    bus.gain.gain.value = track.vol;
+                    if (bus.panner.pan) bus.panner.pan.value = track.pan || 0;
+                    bus.low.gain.value = track.eq.low || 0;
+                    bus.mid.gain.value = track.eq.mid || 0;
+                    bus.high.gain.value = track.eq.high || 0;
+                    bus.send.gain.value = track.sendOn === false ? 0 : (track.send == null ? 0.1 : track.send);
+                    graph.buses.set(track.id, bus);
+                    (track.automation || []).forEach(auto => {
+                        const points = (auto.points || []).slice().sort((a, b) => a.beat - b.beat);
+                        if (!points.length) return;
+                        const param = auto.target === 'vol' ? bus.gain.gain
+                            : auto.target === 'pan' ? (bus.panner && bus.panner.pan)
+                                : auto.target === 'send' && track.sendOn !== false ? bus.send.gain : null;
+                        if (!param) return;
+                        const lane = {points};
+                        param.setValueAtTime(Model.automationValueAt(lane, fromBeat), 0);
+                        points.forEach(point => {
+                            if (point.beat > fromBeat && point.beat < toBeat) {
+                                param.linearRampToValueAtTime(point.value, beatTime(point.beat));
+                            }
+                        });
+                        param.linearRampToValueAtTime(Model.automationValueAt(lane, toBeat), beatTime(toBeat));
+                    });
+                    (track.audio || []).forEach(clip => {
+                        const slice = overlap(clip);
+                        if (!slice) return;
+                        const offset = (clip.offset || 0) + Core.beatToTime(slice.start - clip.start, bpm);
+                        this.scheduleAudio(track, {...clip, ...slice, offset}, beatTime(slice.start), graph);
+                    });
+                    track.notes.forEach(note => {
+                        const slice = overlap(note);
+                        if (slice) this.voice(track, {...note, ...slice}, beatTime(slice.start), graph);
+                    });
                 });
-            });
-            this.currentBpm = savedBpm;
+            } finally {
+                this.currentBpm = savedBpm;
+            }
             return ac.startRendering();
         }
 
@@ -3151,7 +3166,7 @@ const Engine = (() => {
         }
     }
 
-    return {INSTRUMENTS, instOf, instFor, isDrumInst, MusicEngine};
+    return {INSTRUMENTS, instOf, instFor, isDrumInst, MusicEngine, sampleIds, renderTracks};
 })();
 
 
@@ -8572,15 +8587,7 @@ const UI = (() => {
         }
 
         missingSamples() {
-            const missing = [];
-            this.state.project.tracks.forEach(track => {
-                (track.audio || []).forEach(clip => {
-                    if (clip.sampleId && !this.engine.buffers.has(clip.sampleId) && missing.indexOf(clip.sampleId) < 0) {
-                        missing.push(clip.sampleId);
-                    }
-                });
-            });
-            return missing;
+            return Engine.sampleIds(this.state.project).filter(id => !this.engine.buffers.has(id));
         }
 
         cancelPendingPlay() {
@@ -8595,7 +8602,13 @@ const UI = (() => {
                 this.beginPlay(fromBeat);
             };
             if (this.missingSamples().length) {
-                this.engine.loadSamples(this.state.project).then(go).catch(go);
+                const warn = () => {
+                    if (request === this.playRequest) this.flash('工程缺少采样，无法完整播放');
+                };
+                this.engine.loadSamples(this.state.project).then(result => {
+                    if (result.loaded === result.total) go();
+                    else warn();
+                }, warn);
                 return;
             }
             go();
@@ -10877,9 +10890,10 @@ const UI = (() => {
 
         /* ---------------- 工程 ---------------- */
 
-        setProject(project) {
+        setProject(project, samples) {
             this.cancelPendingPlay();
             this.engine.stop(false);
+            this.engine.replaceProjectSamples(samples);
             this.playing = false;
             this.stopFrame();
             this.state.project = project;

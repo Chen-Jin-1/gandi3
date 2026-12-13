@@ -14,7 +14,7 @@ window.HTMLCanvasElement.prototype.getContext = () => new Proxy({measureText: ()
     get: (object, key) => object[key] ?? (() => {})
 });
 window.eval(readFileSync(new URL('../../../../public/gandi3-music-editor-plus.js', import.meta.url), 'utf8'));
-const {UI, Model} = window.__GMW__;
+const {UI, Model, Midi, Engine, Wav} = window.__GMW__;
 let ui;
 UI.Workshop = class extends UI.Workshop {
     constructor(options) {
@@ -25,6 +25,19 @@ UI.Workshop = class extends UI.Workshop {
 
 const files = new Map();
 const warnings = [];
+const uploads = [];
+const downloads = [];
+let pickedFile;
+const originalClick = window.HTMLInputElement.prototype.click;
+window.HTMLInputElement.prototype.click = function () {
+    if (this.type !== 'file') return originalClick.call(this);
+    Object.defineProperty(this, 'files', {value: [pickedFile]});
+    this.dispatchEvent(new window.Event('change'));
+};
+URL.createObjectURL = blob => { downloads.push(blob); return 'blob:download'; };
+URL.revokeObjectURL = () => {};
+window.HTMLAnchorElement.prototype.click = () => {};
+
 const stubs = {
     '@/embed/assetBase': {},
     '@/files/gandiFiles': {
@@ -36,8 +49,8 @@ const stubs = {
         },
         writeFileBytesById: (id, bytes) => { files.get(id).body = new TextDecoder().decode(bytes); }
     },
-    '@/vm/upload': {},
-    '@/ui/toast': {toast: {success: () => {}, warn: text => warnings.push(text)}},
+    '@/vm/upload': {uploadSound: file => { uploads.push(file); }},
+    '@/ui/toast': {toast: {success: () => {}, info: () => {}, warn: text => warnings.push(text)}},
     '@/i18n': {t: text => text}
 };
 const bundled = await build({
@@ -62,7 +75,7 @@ try {
     ui.state.project.title = 'Saved';
     ui.state.project.master.vol = 0;
     ui.state.project.tracks[0].notes.push(Model.makeNote(0, 0, 1, 0.8));
-    ui.callbacks.saveProject();
+    await ui.callbacks.saveProject();
     ui.state.project.title = 'Unsaved draft';
     await show(null);
     await show(key);
@@ -77,7 +90,7 @@ try {
     assert.equal(ui.callbacks.openProjectById('invalid'), false);
     assert.equal(warnings.length, 1);
     assert.equal(ui.state.project, before);
-    ui.callbacks.saveProject();
+    await ui.callbacks.saveProject();
     assert.equal(files.get('invalid').body, invalidBody);
     assert.equal(JSON.parse(files.get('file-0').body).project.title, 'Unsaved draft');
     assert.equal(files.size, 2);
@@ -90,15 +103,15 @@ try {
     ui.engine.play = () => { plays += 1; };
     ui.togglePlay();
     assert.equal(ui.callbacks.openProjectById('file-0'), true);
-    await act(async () => resolveSamples());
+    await act(async () => resolveSamples({loaded: 1, total: 1}));
     assert.equal(plays, 0, 'replacing the project must cancel old playback');
     ui.togglePlay();
     await show(key, false);
-    await act(async () => resolveSamples());
+    await act(async () => resolveSamples({loaded: 1, total: 1}));
     assert.equal(plays, 0, 'hiding Plus must still cancel old playback');
     await show(key, true);
     ui.togglePlay();
-    await act(async () => resolveSamples());
+    await act(async () => resolveSamples({loaded: 1, total: 1}));
     assert.equal(plays, 1, 'a fresh playback request must still start normally');
     ui.togglePlay();
     for (const template of Object.keys(Model.TEMPLATES)) {
@@ -107,6 +120,75 @@ try {
         assert.equal(ui.callbacks.openProjectById(template), true, `cannot reopen template ${template}`);
         assert.equal(ui.state.project.tracks.length, project.tracks.length);
     }
+    await show('portable');
+    const project = ui.state.project;
+    const track = project.tracks[0];
+    project.title = 'Portable project';
+    project.master.vol = 0;
+    track.notes.push(Model.makeNote(0, 0, 1, 0.8));
+    while (project.tracks.length < 65) Model.addTrack(project);
+    track.audio.push({id: 'clip', sampleId: 'recording-id', start: 0, dur: 1, offset: 0, gain: 1});
+    track.drumSamples = {36: 'recording-id'};
+    const wav = Uint8Array.from(Wav.encode([Float32Array.of(0.25, 0, -0.25)], 44100));
+    ui.engine.projectSamples.set('recording-id', {bytes: wav.buffer, name: 'test.wav'});
+    await ui.callbacks.saveProject();
+    const saved = [...files.values()].find(file => file.name?.endsWith('Portable project'));
+    assert.ok(saved, 'the project must save without a browser-only dependency');
+    assert.equal(JSON.parse(saved.body).samples.length, 1, 'an audio clip and a drum pad reuse the same encoded bytes');
+    await ui.callbacks.downloadProject();
+    const exported = await downloads.pop().text();
+    assert.deepEqual(JSON.parse(exported).project, JSON.parse(saved.body).project);
+    assert.deepEqual(JSON.parse(exported).samples, JSON.parse(saved.body).samples);
+    await show('fresh-device');
+    assert.equal(await ui.engine.sampleRecord('recording-id'), null, 'no recording from the original session is available');
+    assert.equal(ui.callbacks.openProjectById(saved.id), true);
+    assert.deepEqual(new Uint8Array((await ui.engine.sampleRecord('recording-id')).bytes), wav);
+    await show(null);
+    await show('fresh-device');
+    assert.deepEqual(new Uint8Array((await ui.engine.sampleRecord('recording-id')).bytes), wav, 'draft rehydration keeps portable bytes');
+
+    pickedFile = {text: async () => exported};
+    await ui.callbacks.openProject();
+    assert.equal(ui.state.project.master.vol, 0);
+    assert.equal(ui.state.project.tracks[0].notes[0].pitch, 0);
+    assert.equal(ui.state.project.tracks.length, 65);
+    assert.deepEqual(new Uint8Array((await ui.engine.sampleRecord('recording-id')).bytes), wav);
+    const activeProject = ui.state.project;
+    pickedFile = {text: async () => '{bad json'};
+    await ui.callbacks.openProject();
+    assert.equal(ui.state.project, activeProject);
+
+    const imported = Model.createProject({bars: 200});
+    const longTrack = Model.addTrack(imported);
+    longTrack.notes.push(Model.makeNote(60, Model.totalBeats(activeProject) + 4, 2, 0.8));
+    const midi = Uint8Array.from(Midi.write(imported));
+    pickedFile = {arrayBuffer: async () => midi.buffer};
+    await ui.callbacks.importMidiTracks();
+    assert.ok(Model.totalBeats(activeProject) >= activeProject.tracks.at(-1).notes[0].start + 2);
+
+    // Missing/undecodable inputs must not produce a misleadingly successful save or WAV.
+    ui.engine.projectSamples.clear();
+    ui.engine.render = () => assert.fail('cannot export a partial mix');
+    const count = files.size;
+    const warningCount = warnings.length;
+    await ui.callbacks.saveProject();
+    await ui.callbacks.exportWav();
+    assert.equal(files.size, count);
+    assert.equal(uploads.length, 0);
+    assert.equal(warnings.length, warningCount + 2);
+
+    // A drum-only project still preloads its custom pads before playback.
+    activeProject.tracks[0].audio = [];
+    assert.deepEqual(Array.from(Engine.sampleIds(activeProject)), ['recording-id']);
+    assert.deepEqual(Array.from(ui.missingSamples()), ['recording-id']);
+    let loaded = false;
+    let began = false;
+    ui.engine.ensureSample = async id => { loaded = id === 'recording-id'; return {}; };
+    ui.beginPlay = () => { began = true; };
+    ui.startPlayback(0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(loaded && began, true);
+
     console.log('Gandi3 Music Editor Plus session regressions passed');
 } finally {
     await act(async () => root.unmount());

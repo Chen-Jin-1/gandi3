@@ -8,6 +8,7 @@ pnpm install
 pnpm dev                        # 另开一个终端，编辑器在 http://127.0.0.1:5173/
 node tests/e2e/smoke.mjs        # 起得来、装得上作品、能跑、能存
 node tests/e2e/scene-view.mjs   # 场景画面（画中画）
+node tests/e2e/music-editor-plus.mjs # Plus 新曲与工程采样
 ```
 
 | 环境变量 | 作用 |
@@ -23,6 +24,7 @@ node tests/e2e/scene-view.mjs   # 场景画面（画中画）
 | 脚本 | 验什么 | 夹具 |
 |:--|:--|:--|
 | `smoke.mjs` | 编辑器启动、积木库、舞台、装入光照示例作品、绿旗、存成 sb3 再装回、没有未捕获错误 | `examples/engine/lighting-demo-indoor.sb3` |
+| `music-editor-plus.mjs` | Plus 自动保存、独立草稿、工程采样随 SB3 重新载入 | 测试内生成 WAV |
 | `scene-view.mjs` | 场景画面：显示、镜头、按造型裁切、两种输入模式、停止后还原 | `fixtures/two-scenes.sb3`（`fixtures/make-two-scenes.cjs` 生成） |
 
 ## 还没搬进来的

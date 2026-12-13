@@ -9190,5 +9190,7 @@
 "音乐编辑器加载失败，请刷新页面重试。": "Could not load the music editor. Refresh the page and try again.",
 "新建乐曲Plus": "New Song Plus",
 "保存失败：": "Save failed: ",
-"当前 Plus 有未保存的草稿，新建会丢弃它，继续？": "Plus has unsaved changes. Creating a new song will discard them. Continue?"
+"Plus 工程已切换，请重试。": "The Plus project changed. Please try again.",
+"Plus 工程缺少采样，无法完整保存或导出。": "This Plus project is missing samples and cannot be saved or exported in full.",
+"分轨 {name} 导出失败：{message}": "Could not export stem {name}: {message}"
 }
