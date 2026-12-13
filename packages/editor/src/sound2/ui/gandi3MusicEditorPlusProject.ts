@@ -7,8 +7,21 @@ export const PROJECT_PREFIX = 'GME+·'; // @i18n-ignore
 
 export type ProjectFileLike = {id?: string; kind: string; name: string};
 
+const ILLEGAL_FILENAME = /[\\/:*?"<>|\u0000-\u001f]/g; // @i18n-ignore
+
+/** 文件名不能用标题原样拼：斜杠、冒号、控制字符会被宿主拒绝或生成错误路径。 */
+export const safeFileTitle = (title: string): string => {
+    const cleaned = String(title || '')
+        .replace(ILLEGAL_FILENAME, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/[. ]+$/g, '')
+        .slice(0, 60);
+    return cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : '未命名工程'; // @i18n-ignore
+};
+
 export const projectFileName = (title: string): string =>
-    PROJECT_PREFIX + (title.trim() || '未命名工程'); // @i18n-ignore
+    PROJECT_PREFIX + safeFileTitle(title);
 
 export const isProjectFile = (file: ProjectFileLike): boolean =>
     file.kind === 'Json' && file.name.startsWith(PROJECT_PREFIX);

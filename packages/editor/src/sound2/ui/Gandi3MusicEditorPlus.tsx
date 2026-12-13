@@ -13,7 +13,7 @@ import {assetUrl} from '@/embed/assetBase';
 import {uploadSound} from '@/vm/upload';
 import {toast} from '@/ui/toast';
 import {t as i18nT} from '@/i18n';
-import {exportRangeFor, isProjectFile, projectTitleOf, reuseProjectFile, uniqueProjectName} from './gandi3MusicEditorPlusProject';
+import {exportRangeFor, isProjectFile, projectTitleOf, reuseProjectFile, safeFileTitle, uniqueProjectName} from './gandi3MusicEditorPlusProject';
 import {loadPlusDraft, savePlusDraft, shouldSkipPlusCache} from './gandi3MusicEditorPlusDraft';
 
 type Props = {
@@ -177,7 +177,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                     }
                 },
                 downloadProject: () => download(
-                    `${ui.state.project.title || i18nT('工程')}.gmw.json`,
+                    `${safeFileTitle(ui.state.project.title || i18nT('工程'))}.gmw.json`,
                     ui.exportProject(), 'application/json'
                 ),
                 openProject: async () => {
@@ -192,7 +192,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                     }
                 },
                 exportMidi: () => download(
-                    `${ui.state.project.title || i18nT('工程')}.mid`,
+                    `${safeFileTitle(ui.state.project.title || i18nT('工程'))}.mid`,
                     Midi.write(ui.state.project), 'audio/midi'
                 ),
                 importMidi: async () => {
@@ -227,7 +227,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                     const track = ui.state.project.tracks.find((item: Any) => item.id === id);
                     if (!track) return;
                     download(
-                        `${track.name || i18nT('轨道')}.mid`,
+                        `${safeFileTitle(track.name || i18nT('轨道'))}.mid`,
                         Midi.write({...ui.state.project, tracks: [track]}), 'audio/midi'
                     );
                 },
@@ -239,7 +239,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                         const bytes = await renderWav(range.from, range.to);
                         const file = new File(
                             [bytes],
-                            `${ui.state.project.title || i18nT('Gandi3 音乐编辑器 Plus')}.wav`,
+                            `${safeFileTitle(ui.state.project.title || i18nT('Gandi3 音乐编辑器 Plus'))}.wav`,
                             {type: 'audio/wav'}
                         );
                         await uploadSound(file, targetId);
@@ -254,7 +254,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                             const project = {...ui.state.project, tracks: [track]};
                             const range = exportRange();
                             const bytes = await renderWav(range.from, range.to, project);
-                            download(`${track.name || i18nT('轨道')}.wav`, bytes, 'audio/wav');
+                            download(`${safeFileTitle(track.name || i18nT('轨道'))}.wav`, bytes, 'audio/wav');
                         } catch {
                             /* 单轨失败继续下一轨 */
                         }

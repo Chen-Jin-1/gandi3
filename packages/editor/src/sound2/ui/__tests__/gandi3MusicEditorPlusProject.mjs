@@ -18,6 +18,13 @@ assert.equal(mod.isProjectFile({kind: 'Json', name: '其它·A'}), false);
 assert.equal(mod.isProjectFile({kind: 'File', name: 'GME+·A'}), false);
 assert.equal(mod.projectTitleOf({kind: 'Json', name: 'GME+·甲'}), '甲');
 
+// 标题里的文件名非法字符必须被清掉，不能生成错误路径。
+const dirty = mod.safeFileTitle('A/B:C*?"<>| D');
+assert.equal(/[\\/:*?"<>|]/.test(dirty), false, '标题里不能留下文件名非法字符');
+assert.equal(mod.safeFileTitle('   '), '未命名工程');
+assert.equal(mod.safeFileTitle('..'), '未命名工程');
+assert.ok(mod.safeFileTitle('x'.repeat(200)).length <= 60, '文件名标题要有长度上限');
+
 const files = [
     {id: 'a', kind: 'Json', name: 'GME+·同名'},
     {id: 'b', kind: 'Json', name: 'GME+·同名'}
