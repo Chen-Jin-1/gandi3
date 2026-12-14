@@ -13,7 +13,7 @@ import {assetUrl} from '@/embed/assetBase';
 import {uploadSound} from '@/vm/upload';
 import {toast} from '@/ui/toast';
 import {t as i18nT} from '@/i18n';
-import {encodeProjectSamples, exportRangeFor, isProjectFile, parseProjectDocument, parseProjectPayload, projectTitleOf, reuseProjectFile, safeFileTitle, uniqueProjectName} from './gandi3MusicEditorPlusProject';
+import {encodeProjectDocument, exportRangeFor, isProjectFile, parseProjectDocument, parseProjectPayload, projectTitleOf, reuseProjectFile, safeFileTitle, uniqueProjectName} from './gandi3MusicEditorPlusProject';
 import {loadPlusDraft, savePlusDraft, type PlusSample} from './gandi3MusicEditorPlusDraft';
 
 type Props = {
@@ -127,7 +127,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
             const projectFiles = () => currentFiles().filter(isProjectFile);
 
             // Capture the intended project before any async sample reads; never write to a different session.
-            const portableProject = async (project: Any): Promise<string> => {
+            const portableProject = async (project: Any) => {
                 const json = ui.exportProject();
                 const records = new Map<string, PlusSample>();
                 for (const id of Engine.sampleIds(project) as string[]) {
@@ -136,7 +136,7 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                     if (!sample?.bytes.byteLength) throw new Error(i18nT('Plus 工程缺少采样，无法完整保存或导出。'));
                     records.set(id, sample);
                 }
-                return encodeProjectSamples(json, records);
+                return {json, samples: records};
             };
 
             const openProjectDocument = (json: string, fileId: string | null): boolean => {
@@ -188,13 +188,16 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                     const fileId = fileIdRef.current;
                     try {
                         const title = project.title || i18nT('未命名工程');
-                        const json = await portableProject(project);
+                        const snapshot = await portableProject(project);
                         if (disposed || ui.state.project !== project || fileIdRef.current !== fileId) return;
+                        const savedAt = Date.now();
+                        const json = encodeProjectDocument(snapshot.json, snapshot.samples, savedAt);
                         const files = currentFiles();
                         const opened = reuseProjectFile(files, fileId);
                         // Opening a file binds only that ID. A new song never overwrites a namesake.
                         if (opened) writeFileBytesById(opened.id, new TextEncoder().encode(json));
                         else fileIdRef.current = createFile(uniqueProjectName(title, files), 'Json', json, ROOT_PLACE, 'json').id;
+                        ui.markProjectSaved(savedAt);
                         toast.success(i18nT('工程已保存到作品文件'));
                     } catch (error) {
                         if (!disposed) toast.warn(i18nT('保存失败：') + ((error as Error)?.message || error));
@@ -221,8 +224,10 @@ export default function Gandi3MusicEditorPlus({targetId, active = true, sessionK
                     const project = ui.state.project;
                     try {
                         const title = safeFileTitle(project.title || i18nT('工程'));
-                        const json = await portableProject(project);
-                        if (!disposed && ui.state.project === project) download(`${title}.gmw.json`, json, 'application/json');
+                        const {json, samples} = await portableProject(project);
+                        if (!disposed && ui.state.project === project) {
+                            download(`${title}.gmw.json`, encodeProjectDocument(json, samples), 'application/json');
+                        }
                     } catch (error) {
                         if (!disposed) toast.warn(i18nT('导出失败：') + ((error as Error)?.message || error));
                     }

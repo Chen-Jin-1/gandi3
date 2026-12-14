@@ -62,12 +62,20 @@ assert.deepEqual(mod.exportRangeFor(true, {on: true, start: 4, end: 99}, 32), {f
 
 assert.deepEqual(mod.exportRangeFor(true, {on: true, start: 48, end: 64}, 32), {from: 0, to: 32});
 const sample = Uint8Array.of(0, 127, 128, 255);
-const encoded = mod.encodeProjectSamples(JSON.stringify({app: 'x', version: 1, project}),
+const encoded = mod.encodeProjectDocument(JSON.stringify({app: 'x', version: 1, project}),
     new Map([['imported', {name: 'sample.wav', bytes: sample.buffer}]]));
 const reopened = mod.parseProjectDocument(encoded);
 assert.deepEqual(reopened.project, project);
 assert.equal(reopened.samples.get('imported').name, 'sample.wav');
 assert.deepEqual(new Uint8Array(reopened.samples.get('imported').bytes), sample);
+const stamp = 1797226200000;
+const savedJson = mod.encodeProjectDocument(encoded, new Map(), stamp);
+assert.equal(JSON.parse(savedJson).lastSavedAt, stamp);
+assert.equal(mod.parseProjectDocument(savedJson).project.lastSavedAt, stamp);
+assert.equal(mod.parseProjectPayload(savedJson).lastSavedAt, stamp);
+assert.deepEqual(JSON.parse(savedJson).samples, JSON.parse(encoded).samples);
+assert.equal(mod.parseProjectPayload(JSON.stringify({...project, lastSavedAt: stamp})).lastSavedAt, stamp);
+assert.deepEqual(mod.parseProjectPayload(JSON.stringify({project, lastSavedAt: 0})), project);
 assert.equal(mod.parseProjectDocument(JSON.stringify({project})).samples.size, 0);
 assert.throws(() => mod.parseProjectDocument(JSON.stringify({project, samples: [{id: 'bad', name: '', data: '!'}]})));
 

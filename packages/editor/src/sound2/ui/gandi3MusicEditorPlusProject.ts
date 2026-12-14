@@ -47,15 +47,19 @@ const validatedProject = (data: unknown): Record<string, unknown> => {
         || !optionalArray(project.viz, isObject) || !all(project.tracks, isTrack)) {
         throw new Error('Invalid Plus project structure');
     }
-    return project;
+    // The serialized save time belongs to the envelope, not its musical data.
+    const saved = isObject(data) ? data.lastSavedAt : undefined;
+    return isNumber(saved) && saved > 0 && saved <= 8.64e15 ? {...project, lastSavedAt: saved} : project;
 };
 
 export const parseProjectPayload = (json: string): Record<string, unknown> => validatedProject(JSON.parse(json));
 
-/** Portable exports store each source sample once, alongside the original project envelope. */
-export const encodeProjectSamples = (json: string, samples: Map<string, PlusSample>): string => {
-    if (!samples.size) return json;
-    const entries = Array.from(samples, ([id, {bytes, name}]) => {
+/** Store portable samples and, for a write to the work, stamp the saved snapshot. */
+export const encodeProjectDocument = (json: string, samples: Map<string, PlusSample>, lastSavedAt?: number): string => {
+    if (!samples.size && lastSavedAt === undefined) return json;
+    const document = JSON.parse(json);
+    if (lastSavedAt !== undefined) document.lastSavedAt = lastSavedAt;
+    if (samples.size) document.samples = Array.from(samples, ([id, {bytes, name}]) => {
         const source = new Uint8Array(bytes);
         let binary = '';
         for (let i = 0; i < source.length; i += 0x4000) {
@@ -63,7 +67,7 @@ export const encodeProjectSamples = (json: string, samples: Map<string, PlusSamp
         }
         return {id, name, data: btoa(binary)};
     });
-    return JSON.stringify({...JSON.parse(json), samples: entries});
+    return JSON.stringify(document);
 };
 
 export const parseProjectDocument = (json: string): {project: Record<string, unknown>; samples: Map<string, PlusSample>} => {

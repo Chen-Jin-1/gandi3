@@ -28,6 +28,7 @@ const warnings = [];
 const uploads = [];
 const downloads = [];
 let pickedFile;
+let failWrite = false;
 const originalClick = window.HTMLInputElement.prototype.click;
 window.HTMLInputElement.prototype.click = function () {
     if (this.type !== 'file') return originalClick.call(this);
@@ -47,7 +48,10 @@ const stubs = {
             files.set(file.id, file);
             return file;
         },
-        writeFileBytesById: (id, bytes) => { files.get(id).body = new TextDecoder().decode(bytes); }
+        writeFileBytesById: (id, bytes) => {
+            if (failWrite) throw new Error('write failed');
+            files.get(id).body = new TextDecoder().decode(bytes);
+        }
     },
     '@/vm/upload': {uploadSound: file => { uploads.push(file); }},
     '@/ui/toast': {toast: {success: () => {}, info: () => {}, warn: text => warnings.push(text)}},
@@ -69,17 +73,36 @@ const show = (sessionKey, active = true) => act(async () => {
     root.render(sessionKey ? React.createElement(module.exports.default, {targetId: 'sprite', sessionKey, active}) : null);
 });
 
+const saveAt = async timestamp => {
+    const now = Date.now;
+    Date.now = () => timestamp;
+    try { await ui.callbacks.saveProject(); } finally { Date.now = now; }
+};
+const savedLabel = () => ui.projectDrawer.querySelector('.gmw-last-saved');
+
 try {
     const key = 'sound:sprite:item';
+    const firstSave = 1797226200000;
+    const secondSave = firstSave + 120000;
     await show(key);
     ui.state.project.title = 'Saved';
     ui.state.project.master.vol = 0;
     ui.state.project.tracks[0].notes.push(Model.makeNote(0, 0, 1, 0.8));
-    await ui.callbacks.saveProject();
+    ui.openProjectTab('project');
+    const label = savedLabel();
+    assert.equal(label.textContent, '—');
+    await saveAt(firstSave);
+    assert.equal(ui.state.project.lastSavedAt, firstSave);
+    assert.equal(JSON.parse(files.get('file-0').body).lastSavedAt, firstSave);
+    assert.equal(savedLabel(), label, 'saving does not rebuild the drawer');
+    assert.notEqual(label.textContent, '—');
+    const firstLabel = label.textContent;
     ui.state.project.title = 'Unsaved draft';
     await show(null);
     await show(key);
     assert.equal(ui.state.project.title, 'Unsaved draft');
+    ui.openProjectTab('project');
+    assert.equal(savedLabel().textContent, firstLabel, 'drafts restore the last successful save time');
     assert.equal(ui.state.project.master.vol, 0);
     assert.equal(ui.state.project.tracks[0].notes[0].pitch, 0);
 
@@ -90,7 +113,18 @@ try {
     assert.equal(ui.callbacks.openProjectById('invalid'), false);
     assert.equal(warnings.length, 1);
     assert.equal(ui.state.project, before);
-    await ui.callbacks.saveProject();
+    const beforeFailure = files.get('file-0').body;
+    failWrite = true;
+    await saveAt(secondSave);
+    failWrite = false;
+    assert.equal(warnings.length, 2);
+    assert.equal(files.get('file-0').body, beforeFailure);
+    assert.equal(ui.state.project.lastSavedAt, firstSave);
+    assert.equal(savedLabel().textContent, firstLabel);
+    await saveAt(secondSave);
+    assert.equal(JSON.parse(files.get('file-0').body).lastSavedAt, secondSave);
+    const secondLabel = savedLabel().textContent;
+    assert.notEqual(secondLabel, firstLabel);
     assert.equal(files.get('invalid').body, invalidBody);
     assert.equal(JSON.parse(files.get('file-0').body).project.title, 'Unsaved draft');
     assert.equal(files.size, 2);
@@ -103,6 +137,9 @@ try {
     ui.engine.play = () => { plays += 1; };
     ui.togglePlay();
     assert.equal(ui.callbacks.openProjectById('file-0'), true);
+    ui.openProjectTab('project');
+    assert.equal(ui.state.project.lastSavedAt, secondSave);
+    assert.equal(savedLabel().textContent, secondLabel, 'reopening restores the persisted save time');
     await act(async () => resolveSamples({loaded: 1, total: 1}));
     assert.equal(plays, 0, 'replacing the project must cancel old playback');
     ui.togglePlay();
@@ -137,6 +174,7 @@ try {
     assert.equal(JSON.parse(saved.body).samples.length, 1, 'an audio clip and a drum pad reuse the same encoded bytes');
     await ui.callbacks.downloadProject();
     const exported = await downloads.pop().text();
+    assert.equal(JSON.parse(exported).lastSavedAt, JSON.parse(saved.body).lastSavedAt, 'download does not advance the work save time');
     assert.deepEqual(JSON.parse(exported).project, JSON.parse(saved.body).project);
     assert.deepEqual(JSON.parse(exported).samples, JSON.parse(saved.body).samples);
     await show('fresh-device');

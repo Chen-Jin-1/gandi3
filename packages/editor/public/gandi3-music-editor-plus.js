@@ -6572,13 +6572,13 @@ const Panels = (() => {
         const info = el('div', {class: 'gmw-info'}, [
             ['时长', Core.formatDuration(seconds) + ' · ' + project.bars + ' 小节'],
             ['创建', fmtDate(project.createdAt)],
-            ['上次保存', fmtDate(project.lastSavedAt)],
+            ['上次保存', fmtDate(project.lastSavedAt), 'gmw-last-saved'],
             ['本次编辑', Math.max(1, Math.round((Date.now() - ui.startedAt) / 60000)) + ' 分钟'],
             ['音符', String(project.tracks.reduce((sum, track) => sum + track.notes.length, 0))],
             ['轨道', String(project.tracks.length)]
-        ].map(row => el('div', {class: 'gmw-info-row'}, [
-            el('span', {text: row[0]}),
-            el('b', {text: row[1]})
+        ].map(([label, value, className]) => el('div', {class: 'gmw-info-row'}, [
+            el('span', {text: label}),
+            el('b', {text: value, class: className})
         ])));
         node.append(el('div', {class: 'gmw-drawer-sub', text: '工程信息'}), info);
 
@@ -10910,6 +10910,13 @@ const UI = (() => {
             if (typeof this.callbacks.projectReplaced === 'function') {
                 this.callbacks.projectReplaced();
             }
+        }
+
+        markProjectSaved(timestamp) {
+            this.state.project.lastSavedAt = timestamp;
+            // Keep the drawer's scroll and focused field intact.
+            const label = this.projectDrawer.querySelector('.gmw-last-saved');
+            if (label) label.textContent = Panels.fmtDate(timestamp);
         }
 
         exportProject() {
