@@ -4,6 +4,7 @@ const BlockType = require('../extension-support/block-type');
 const VariablePool = require('./variable-pool');
 const jsexecute = require('./jsexecute');
 const ExtensionCompile = require('./extension-compile');
+const ExtensionExpression = require('./extension-expression');
 const environment = require('./environment');
 
 // Imported for JSDoc types, not to actually use
@@ -31,6 +32,10 @@ const TYPE_BOOLEAN = 3;
 const TYPE_UNKNOWN = 4;
 const TYPE_NUMBER_NAN = 5;
 const TYPE_PROCEDURE_RETURN = 6;
+
+const primitiveArgument = arg => `(typeof ${arg} === "number" || typeof ${arg} === "string" || typeof ${arg} === "boolean")`;
+
+const isConstantSource = source => /^(?:-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|"(?:[^"\\]|\\.)*"|true|false|null)$/.test(source);
 
 /**
  * The comparison helpers exactly as generated scripts see them, so constants can be compared at
@@ -273,6 +278,21 @@ class TypedInput {
 
     isNeverNumber () {
         return false;
+    }
+}
+
+/**
+ * @implements {Input}
+ */
+class LetterInput extends TypedInput {
+    constructor (value, position) {
+        super(`((${value.asString()})[(${position} | 0) - 1] || "")`, TYPE_STRING);
+        this.valueSource = value.asUnknown();
+        this.position = position;
+    }
+
+    asNumber () {
+        return `letterAsNumber(${this.valueSource}, ${this.position})`;
     }
 }
 
@@ -627,6 +647,8 @@ class JSGenerator {
          * @type {{inputs: string, result: string}|null}
          */
         this.compatTemps = null;
+        // 同一 opcode 通常只有一种参数布局。只缓存键的顺序，参数值和求值顺序每次从当前积木取。
+        this.compatLayouts = new Map();
 
         this.debug = this.target.runtime.debug;
     }
@@ -954,7 +976,7 @@ class JSGenerator {
                 return this.descendExtensionTemplate(node, false);
             }
             // Compatibility layer inputs never use flags.
-            const call = this.generateCompatibilityLayerCall(node, false);
+            const call = this.fuseReporters(node) || this.generateCompatibilityLayerCall(node, false);
             // A declared return type is trusted after one cheap conversion, so a wrong declaration
             // cannot produce anything but a wrong value.
             switch (node.compile && node.compile.returns) {
@@ -1002,7 +1024,11 @@ class JSGenerator {
                     return new TypedInput(`(${this.referenceVariable(node.list)}.value[${this.referenceVariable(node.list)}.value.length - 1] ?? "")`, TYPE_UNKNOWN);
                 }
             }
-            return new TypedInput(`listGet(${this.referenceVariable(node.list)}.value, ${index.asUnknown()})`, TYPE_UNKNOWN);
+            const list = this.referenceVariable(node.list);
+            // 取列表值必须早于下标求值，嵌套积木可能在计算下标时替换整个列表。
+            const read = this.frames.some(frame => frame.isLoop) ?
+                this.evaluateOnce(jsexecute.listReader(list)) : 'listGet';
+            return new TypedInput(`${read}(${list}.value, ${index.asUnknown()})`, TYPE_UNKNOWN);
         }
         case 'list.indexOf':
             return new TypedInput(`listIndexOf(${this.referenceVariable(node.list)}, ${this.descendInput(node.item).asUnknown()})`, TYPE_NUMBER);
@@ -1279,8 +1305,11 @@ class JSGenerator {
             // No compile-time optimizations possible - use fallback method.
             return new TypedInput(`compareLessThan(${left.asUnknown()}, ${right.asUnknown()})`, TYPE_BOOLEAN);
         }
-        case 'op.letterOf':
-            return new TypedInput(`((${this.descendInput(node.string).asString()})[(${this.descendInput(node.letter).asNumber()} | 0) - 1] || "")`, TYPE_STRING);
+        case 'op.letterOf': {
+            const value = this.descendInput(node.string);
+            const position = this.descendInput(node.letter).asNumber();
+            return new LetterInput(value, position);
+        }
         case 'op.ln':
             // Needs to be marked as NaN because Math.log(-1) == NaN
             return new TypedInput(`Math.log(${this.descendInput(node.value).asNumber()})`, TYPE_NUMBER_NAN);
@@ -1699,8 +1728,21 @@ class JSGenerator {
         case 'control.repeat': {
             const i = this.localVariables.next();
             const labels = this.openLoop(node.do);
+            const times = this.descendInput(node.times).asNumber();
+            const profiles = this.target.runtime.compilerLoopProfiles;
+            let init = `var ${i} = ${times}`;
+            if (profiles && ExtensionCompile.enabled && this.isWarp && !labels) {
+                for (const profile of profiles.values()) {
+                    const plan = profile.specialize(this, node.do, i);
+                    if (!plan) continue;
+                    this.source += `${init};\n`;
+                    this.generateNumericLoop(plan, i);
+                    init = '';
+                    break;
+                }
+            }
             if (labels) this.source += `${labels.loop}: `;
-            this.source += `for (var ${i} = ${this.descendInput(node.times).asNumber()}; ${i} >= 0.5; ${i}--) {\n`;
+            this.source += `for (${init}; ${i} >= 0.5; ${i}--) {\n`;
             this.descendLoopBody(labels, node.do);
             this.closeLoop(labels);
             this.yieldLoop();
@@ -1899,7 +1941,9 @@ class JSGenerator {
         }
         case 'list.replace': {
             const list = this.referenceVariable(node.list);
-            this.source += `listReplace(${list}, ${this.descendInput(node.index).asUnknown()}, ${this.descendInput(node.item).asSafe()});\n`;
+            const write = this.frames.some(frame => frame.isLoop) ?
+                this.evaluateOnce(jsexecute.listWriter(list)) : 'listReplace';
+            this.source += `${write}(${list}, ${this.descendInput(node.index).asUnknown()}, ${this.descendInput(node.item).asSafe()});\n`;
             if (node.list.isCloud) {
                 this.source += `runtime.ioDevices.cloud.requestUpdateVariable("${sanitize(node.list.name)}", ${list}.value);\n`;
             }
@@ -2617,6 +2661,24 @@ class JSGenerator {
         this.resetVariableInputs();
     }
 
+    // 计时器要求让出时，先扣掉已经执行的这一轮并写回局部值。恢复后重新验证对象、
+    // 数字槽和下标配置。验证失败时原循环接管剩余次数，次数表达式只执行一次。
+    generateNumericLoop (plan, counter) {
+        const paused = this.warpTimer && this.localVariables.next();
+        this.source += `do {\n${plan.setup}\nif (!${plan.ready}) break;\n${plan.enter}\n`;
+        if (paused) this.source += `let ${paused} = false;\n`;
+        this.source += `for (; ${counter} >= 0.5; ${counter}--) {\n`;
+        if (plan.check) this.source += `if (!(${plan.check})) break;\n`;
+        this.descendLoopBody(null, plan.body);
+        if (paused) this.source += `if (isStuck()) { ${counter}--; ${paused} = true; break; }\n`;
+        this.source += `}\n${plan.finish}\n`;
+        if (paused) {
+            this.source += `if (!${paused}) break;\nyield;\n`;
+            this.yielded();
+        }
+        this.source += `} while (${paused ? `${counter} >= 0.5` : 'false'});\n`;
+    }
+
     yieldLoop () {
         if (this.warpTimer) {
             this.yieldStuckOrNotWarp();
@@ -2668,6 +2730,261 @@ class JSGenerator {
     }
 
     /**
+     * 相同布局的积木复用排序、转义和参数位置。可变参数、菜单字段和旧版积木可能共用 opcode，
+     * 只有两组键都按原顺序相同时才能复用。每个 opcode 最多保留最近一种布局。
+     * @param {string} opcode 积木类型。
+     * @param {string[]} inputs 输入名。
+     * @param {string[]} fields 字段名。
+     * @returns {object} 排好序的对象键和被字段覆盖的输入位置。
+     */
+    compatLayout (opcode, inputs, fields) {
+        const cached = this.compatLayouts.get(opcode);
+        if (cached && inputs.length === cached.inputs.length && fields.length === cached.fields.length &&
+            inputs.every((name, i) => name === cached.inputs[i]) &&
+            fields.every((name, i) => name === cached.fields[i])) return cached;
+
+        const names = inputs.concat(fields);
+        const positions = new Map();
+        const hidden = new Set();
+        names.forEach((name, i) => {
+            if (positions.has(name)) hidden.add(positions.get(name));
+            positions.set(name, i);
+        });
+        let ordered = hidden.size === 0;
+        let previousInput = -1;
+        const keys = Array.from(positions.keys()).sort().map(name => {
+            const index = positions.get(name);
+            if (index < inputs.length) {
+                if (index < previousInput) ordered = false;
+                previousInput = index;
+            }
+            return {index, prefix: `"${sanitize(name)}":`};
+        });
+        const layout = {inputs, fields, keys, hidden, ordered};
+        // 变长积木可能有任意多个参数。大布局沿用对象调用，避免生成超长的函数形参表。
+        if (names.length <= 32) {
+            layout.parameters = names.map((name, i) => `, v${i}`).join('');
+            layout.properties = keys.map(key => `${key.prefix}v${key.index}`).join(',');
+        }
+        this.compatLayouts.set(opcode, layout);
+        return layout;
+    }
+
+    /**
+     * 先收集可合并的返回值积木，确认整组可用后才编译输入，避免重复下降有副作用的积木。
+     * 第一次调用之后只接受常量和同组的计算结果：被替换的内层方法可能改变后续变量的值。
+     * @param {object} root 最外层的积木。
+     * @returns {object|null} 按执行顺序排列的计算步骤以及它们依赖的外部输入。
+     */
+    collectReporters (root) {
+        if (!ExtensionCompile.enabled || root.compile ||
+            !Object.values(root.inputs).some(input => input.kind === 'compat')) return null;
+
+        const steps = [];
+        const inputs = [];
+        const lookup = node => {
+            if (node.kind !== 'compat' || node.compile) return null;
+            const plan = ExtensionExpression.lookup(this.target.runtime.getOpcodeFunction(node.opcode));
+            // 带内置调用的表达式依赖词法绑定，只在热点调用点单独验证。
+            return plan && !plan.builtins.length ? plan : null;
+        };
+        // 限制生成函数和回退分支的大小。超长链的内层可以另成一组。
+        let remaining = 32;
+        const visit = (node, plan) => {
+            remaining--;
+            const layout = this.compatLayout(node.opcode, Object.keys(node.inputs), Object.keys(node.fields));
+            if (layout.hidden.size || layout.parameters === undefined) return null;
+            const values = [];
+            for (const name of layout.inputs) {
+                const input = node.inputs[name];
+                if (input.kind === 'constant') {
+                    values.push(this.safeConstantInput(input.value).asSafe());
+                    continue;
+                }
+                const nested = remaining && lookup(input);
+                if (nested) {
+                    const child = visit(input, nested);
+                    if (!child) return null;
+                    values.push(child);
+                } else {
+                    if (steps.length || inputs.length >= 16) return null;
+                    values.push(`v${inputs.length}`);
+                    inputs.push(input);
+                }
+            }
+            for (const name of layout.fields) values.push(`"${sanitize(node.fields[name])}"`);
+            const positions = this.expressionPositions(layout, plan);
+            if (!positions) return null;
+            const result = `r${steps.length}`;
+            steps.push({node, plan, layout, values, positions, result});
+            return result;
+        };
+        const plan = lookup(root);
+        const last = plan && visit(root, plan);
+        return last && steps.length >= 2 ? {inputs, steps, last} : null;
+    }
+
+    /**
+     * 整组只检查一次线程和每个方法的身份。先保存输入，在回退分支中也使用同一份值。
+     * @param {object} root 最外层的积木。
+     * @returns {string|null} 调用整组的表达式；无法合并时由调用者逐块编译。
+     */
+    fuseReporters (root) {
+        const group = this.collectReporters(root);
+        if (!group) return null;
+        const {inputs, steps, last} = group;
+        const sources = inputs.map(input => this.descendInput(input).asSafe());
+        const parameters = inputs.map((input, i) => `v${i}`);
+        const locals = new Map();
+        const localFor = name => {
+            const local = this.localVariables.next();
+            this.hoisted += `let ${local};\n`;
+            locals.set(name, local);
+            return local;
+        };
+        const prelude = sources.map((source, i) => `${localFor(parameters[i])} = (${source})`);
+        const guards = new Set(['thread.status === 0']);
+        for (const arg of parameters) guards.add(primitiveArgument(arg));
+        const fast = [];
+        const slow = [];
+        for (const {node, plan, layout, values, positions, result} of steps) {
+            const primitive = this.evaluateOnce(`runtime.getOpcodeFunction("${sanitize(node.opcode)}")`);
+            guards.add(this.expressionGuard(primitive, plan));
+            const expression = this.evaluateOnce(plan.code);
+            const args = positions.map(i => values[i]);
+            fast.push(`const ${result} = ${expression}(${args.join(', ')});`);
+            const argsSlow = values.map(value => locals.get(value) || value);
+            const call = this.generateExtensionCall(layout, argsSlow, primitive, JSON.stringify(node.id), false, false, null);
+            slow.push(result === last ? call : `${localFor(result)} = ${call}`);
+        }
+
+        const temp = this.getCompatTemps().result;
+        const params = ['thread', ...parameters].join(', ');
+        let body = `${fast.join(' ')} return ${last};`;
+        if (!inputs.length) {
+            const once = this.evaluateOnce(`(() => { let value; const compute = () => { ${body} }; return () => value ?? (value = compute()); })()`);
+            body = `return ${once}();`;
+        }
+        // 白名单表达式和通过检查的参数都不会产生 undefined，留作未命中标记。
+        // 回退代码留在调用方，只有实际挂起才进入生成器。
+        const invoke = this.evaluateOnce(`(${params}) => { if (${[...guards].join(' && ')}) { ${body} } }`);
+        const call = `${invoke}(${['thread', ...parameters.map(x => locals.get(x))].join(', ')})`;
+        prelude.push(`${temp} = ${call}`, `${temp} !== undefined ? ${temp} : (${slow.join(', ')})`);
+        return `(${prelude.join(', ')})`;
+    }
+
+    expressionPositions (layout, plan) {
+        const names = layout.inputs.concat(layout.fields);
+        const positions = plan.slots.map(key => names.indexOf(key));
+        return positions.includes(-1) ? null : positions;
+    }
+
+    expressionBinding (primitive, plan) {
+        return this.evaluateOnce('globalState.bindExtensionExpression && ' +
+            `globalState.bindExtensionExpression(${primitive}, ${JSON.stringify(plan.signature)})`);
+    }
+
+    expressionGuard (primitive, plan) {
+        const binding = this.expressionBinding(primitive, plan);
+        const checks = [binding, `${binding}.instance[${JSON.stringify(plan.name)}] === ${binding}.method`];
+        plan.helpers.forEach((name, i) => {
+            checks.push(`${binding}.instance[${JSON.stringify(name)}] === ${binding}.helpers[${i}]`);
+        });
+        return checks.join(' && ');
+    }
+
+    hotReporter (primitive, plan, positions, layout, fallback) {
+        const binding = this.expressionBinding(primitive, plan);
+        const arity = layout.inputs.length + layout.fields.length;
+        const site = this.evaluateOnce(`globalState.prepareHotReporter ? globalState.prepareHotReporter(${binding}, ` +
+            `${JSON.stringify(positions)}, ${arity}, ${fallback}) : {hot: ${fallback}}`);
+        const params = `thread, id${layout.parameters}`;
+        return this.evaluateOnce(`(${params}) => ${site}.hot ? ${site}.hot(${params}) : ${site}.cold(${params})`);
+    }
+
+    /**
+     * 输入先按作品顺序计算一次，表达式按参数名取值。仅对基本值走同步分支，
+     * 对象转换、方法替换等情形仍经原调用，保留完整的异步处理。
+     * @param {object} layout 参数布局。
+     * @param {string} primitive 绑定原语的局部变量名。
+     * @param {string} opcode 积木类型。
+     * @param {string} fallback 普通调用函数。
+     * @param {string[]} values 按作品顺序排列的输入源码。
+     * @returns {string} 工厂内的调用函数名。
+     */
+    specializeReporter (layout, primitive, opcode, fallback, values) {
+        if (!ExtensionCompile.enabled || layout.hidden.size) return fallback;
+        const plan = ExtensionExpression.lookup(this.target.runtime.getOpcodeFunction(opcode));
+        if (!plan) return fallback;
+        const positions = this.expressionPositions(layout, plan);
+        if (!positions) return fallback;
+        if (plan.builtins.length) return this.hotReporter(primitive, plan, positions, layout, fallback);
+        const expression = this.evaluateOnce(plan.code);
+        const args = positions.map(i => `v${i}`);
+        const tests = ['thread.status === 0', ...args.map(primitiveArgument), this.expressionGuard(primitive, plan)];
+        let compute = `${expression}(${args.join(', ')})`;
+        // 不提前跑没走到的分支。纯表达式且参数全是字面量时，首次命中才算一次。
+        if (positions.length && positions.every(i => isConstantSource(values[i]))) {
+            const constants = positions.map(i => values[i]).join(', ');
+            const once = this.evaluateOnce(`(() => { let value; return () => value ?? (value = ${expression}(${constants})); })()`);
+            compute = `${once}()`;
+        }
+        const invoke = this.evaluateOnce(`(thread, id${layout.parameters}) => ${tests.join(' && ')} ? ` +
+            `${compute} : ${fallback}(thread, id${layout.parameters})`);
+        if (plan.formatsText && positions.some(i => !isConstantSource(values[i]))) {
+            return this.hotReporter(primitive, plan, positions, layout, invoke);
+        }
+        return invoke;
+    }
+
+    /**
+     * 普通函数比带 yield* 的生成器更容易被浏览器内联。每个操作码和参数布局共用一个
+     * 调用点，直接调用已注册的函数，闭包、this 和运行中替换的方法仍由扩展管理器处理。
+     * @param {object} layout 当前积木的参数布局。
+     * @param {string[]} values 按原顺序求值的输入和字段。
+     * @param {string} primitive 已绑定的积木函数。
+     * @param {string} id 积木 id 的源码。
+     * @param {boolean} setFlags 循环末尾从 Promise 恢复时是否设置标记。
+     * @param {boolean} asStatement 是否是命令。
+     * @param {?string} opcode 积木类型，组内回退传 null。
+     * @returns {string} 调用源码。
+     */
+    generateExtensionCall (layout, values, primitive, id, setFlags, asStatement, opcode) {
+        const util = this.evaluateOnce('globalState.blockUtility');
+        // 每个脚本实例只需要一个交接位置。先取走再 yield，挂起期间由生成器自己保管参数。
+        const slot = this.evaluateOnce('({pending: null, take() { const it = this.pending; this.pending = null; return it; }})');
+        const suspend = this.evaluateOnce(`(id, args, value) => { ${slot}.pending = ` +
+            `executeInCompatibilityLayerSlow(value, args, ${primitive}, id, thread, ${this.isWarp}, ${setFlags}); }`);
+        // 工厂可以重新绑定线程。当前线程从调用点传入，调度器直接从工厂已有的 runtime 读取。
+        const fallback = this.evaluateOnce(`(thread, id${layout.parameters}) => { ` +
+            `${util}.init(thread, id, null, runtime.sequencer); const args = {${layout.properties}}; ` +
+            `const value = ${primitive}(args, ${util}); ` +
+            `if (thread.status !== 0 || isPromise(value)) ${suspend}(id, args, value); return value; }`);
+        const invoke = asStatement || !opcode ? fallback : this.specializeReporter(layout, primitive, opcode, fallback, values);
+        const call = `${invoke}(${['thread', id, ...values].join(', ')})`;
+        if (asStatement) return `${call};\nif (${slot}.pending) yield* ${slot}.take()`;
+        const result = this.getCompatTemps().result;
+        return `(${result} = ${call}, ${slot}.pending ? (yield* ${slot}.take()) : ${result})`;
+    }
+
+    // 声明为同步的脚本可能没有生成器。回退时继续按同步契约处理意外挂起。
+    specializeSyncReporter (opcode, layout, opcodeFunction, blockId, inputSources) {
+        if (!ExtensionCompile.enabled || layout.hidden.size) return null;
+        const plan = ExtensionExpression.lookup(this.target.runtime.getOpcodeFunction(opcode));
+        if (!plan || !plan.builtins.length) return null;
+        const positions = this.expressionPositions(layout, plan);
+        if (!positions) return null;
+        const util = this.evaluateOnce('globalState.blockUtility');
+        const fallback = this.evaluateOnce(`(thread, id${layout.parameters}) => { ` +
+            `${util}.init(thread, id, null, runtime.sequencer); return ${opcodeFunction}({${layout.properties}}, ${util}); }`);
+        const invoke = this.hotReporter(opcodeFunction, plan, positions, layout, fallback);
+        const call = `${invoke}(${['thread', blockId, ...inputSources].join(', ')})`;
+        const result = this.getCompatTemps().result;
+        return `(${result} = ${call}, (thread.status !== 0 || isPromise(${result})) ? ` +
+            `compatSyncViolation(${result}, thread, "${sanitize(opcode)}") : ${result})`;
+    }
+
+    /**
      * Generate a call into the compatibility layer.
      * @param {*} node The "compat" kind node to generate from.
      * @param {boolean} setFlags Whether flags should be set describing how this function was processed.
@@ -2684,43 +3001,45 @@ class JSGenerator {
         // every property read in it went megamorphic. The contents are the same either way; as before, a field
         // wins over an input of the same name. Inputs are still evaluated in the order the block lists them.
         const inputNames = Object.keys(node.inputs);
-        const fieldNames = Object.keys(node.fields);
+        const layout = this.compatLayout(opcode, inputNames, Object.keys(node.fields));
         const inputSources = inputNames.map(name => this.descendInput(node.inputs[name]).asSafe());
-        const values = new Map();
-        inputNames.forEach((name, i) => values.set(name, inputSources[i]));
-        for (const name of fieldNames) values.set(name, `"${sanitize(node.fields[name])}"`);
-        const names = [...values.keys()].sort();
+        const opcodeFunction = this.evaluateOnce(`runtime.getOpcodeFunction("${sanitize(opcode)}")`);
+        const blockId = `"${sanitize(node.id)}"`;
+        // 参数位置依照原始顺序，函数内部才按键名排序。被字段覆盖的输入也恰好求值一次。
+        for (const name of layout.fields) inputSources.push(`"${sanitize(node.fields[name])}"`);
+        if (frameName === null && !node.compile?.sync && layout.parameters !== undefined) {
+            return this.generateExtensionCall(layout, inputSources, opcodeFunction, blockId, setFlags, asStatement, opcode);
+        }
+        if (frameName === null && !asStatement && node.compile?.sync && layout.parameters !== undefined) {
+            const call = this.specializeSyncReporter(opcode, layout, opcodeFunction, blockId, inputSources);
+            if (call) return call;
+        }
         // An object literal evaluates in the order it is written. If sorting changed the order of the inputs,
         // or a field of the same name hides an input (whose value is then never used but still evaluated),
         // every input that is not a plain constant is evaluated first, in the block's own order, into a local.
-        const inputsInLiteral = names.filter(name => inputNames.includes(name) && !fieldNames.includes(name));
-        const sameOrder = inputsInLiteral.length === inputNames.length &&
-            inputsInLiteral.every((name, i) => name === inputNames[i]);
-        const isConstant = source => /^(?:-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|"(?:[^"\\]|\\.)*"|true|false|null)$/.test(source);
         let prelude = '';
-        if (!sameOrder && inputSources.filter(source => !isConstant(source)).length > 1) {
-            inputNames.forEach((name, i) => {
-                if (isConstant(inputSources[i])) return;
-                const local = this.localVariables.next();
-                this.hoisted += `let ${local};\n`;
-                prelude += `${local} = ${inputSources[i]}, `;
-                if (!fieldNames.includes(name)) values.set(name, local);
-            });
-        } else if (!sameOrder) {
-            // At most one input with side effects: the order cannot matter, but a hidden one must still run.
-            inputNames.forEach((name, i) => {
-                if (fieldNames.includes(name) && !isConstant(inputSources[i])) prelude += `${inputSources[i]}, `;
-            });
+        if (!layout.ordered) {
+            const dynamic = [];
+            for (let i = 0; i < inputNames.length; i++) {
+                if (!isConstantSource(inputSources[i])) dynamic.push(i);
+            }
+            for (const i of dynamic) {
+                if (layout.hidden.has(i)) {
+                    prelude += `${inputSources[i]}, `;
+                } else if (dynamic.length > 1) {
+                    const local = this.localVariables.next();
+                    this.hoisted += `let ${local};\n`;
+                    prelude += `${local} = ${inputSources[i]}, `;
+                    inputSources[i] = local;
+                }
+            }
         }
         let inputs = '{';
-        for (const name of names) {
-            inputs += `"${sanitize(name)}":${values.get(name)},`;
+        for (const {index, prefix} of layout.keys) {
+            inputs += `${prefix}${inputSources[index]},`;
         }
         inputs += '}';
         if (prelude) inputs = `(${prelude}${inputs})`;
-        const opcodeFunction = this.evaluateOnce(`runtime.getOpcodeFunction("${sanitize(opcode)}")`);
-        const blockId = `"${sanitize(node.id)}"`;
-
         if (frameName !== null) {
             // Branch blocks carry loop state across calls in the branch info. Each round is called synchronously
             // (executeInCompatibilityLayerBranch); only a round that waits, yields or stops continues in the generator.
@@ -2737,7 +3056,7 @@ class JSGenerator {
         // layer did.
         const temps = this.getCompatTemps();
         const blockUtility = this.evaluateOnce('globalState.blockUtility');
-        const call = `${temps.inputs} = ${inputs}, ${blockUtility}.init(thread, ${blockId}, null), ` +
+        const call = `${temps.inputs} = ${inputs}, ${blockUtility}.init(thread, ${blockId}, null, runtime.sequencer), ` +
             `${temps.result} = ${opcodeFunction}(${temps.inputs}, ${blockUtility})`;
         const misbehaved = `(thread.status !== 0 || isPromise(${temps.result}))`;
         if (node.compile && node.compile.sync) {

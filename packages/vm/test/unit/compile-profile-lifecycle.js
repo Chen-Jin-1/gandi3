@@ -38,6 +38,38 @@ const inUse = (vm, id) => {
 };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('versioned profiles only supply missing declarations for matching, fixed methods', t => {
+    const vm = fixture(t);
+    const id = 'profileVersion';
+    const ext = reporter(id, 3);
+    const original = ext.value;
+    const spec = {sync: true, fuse: () => null};
+    vm.extensionManager.addCompileProfile({
+        id,
+        matches: instance => instance.value === original,
+        isCurrent: instance => instance.value === original,
+        blocks: {value: spec}
+    });
+    const service = vm.extensionManager._registerInternalExtension(ext);
+    const prepare = (extra = {}) => {
+        const info = ext.getInfo();
+        Object.assign(info.blocks[0], extra);
+        return vm.extensionManager._prepareExtensionInfo(service, info).blocks[0];
+    };
+    const known = prepare().compileSpec;
+    t.equal(known.fuse, spec.fuse);
+    t.ok(known.isCurrent());
+    t.notOk(prepare({isDynamic: true}).compileSpec);
+    t.notOk(prepare({func: 'other'}).compileSpec);
+    t.equal(prepare({compile: {js: '5'}}).compileSpec.js, '5', 'extension declaration wins');
+    ext.value = () => 7;
+    t.notOk(known.isCurrent(), 'a method changed after registration');
+    const refreshed = prepare();
+    t.notOk(refreshed.compileSpec, 'refresh rechecks the version');
+    t.equal(refreshed.func({}), 7);
+    t.end();
+});
+
 // isConstructor's probe must not invoke the actual constructor, and an unknown
 // version's construct hook must fall back to exactly one normal construction.
 test('unknown constructor: construct runs before one fallback new; onInstance precedes guard and getInfo', t => {

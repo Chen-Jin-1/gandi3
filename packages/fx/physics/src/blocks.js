@@ -416,6 +416,7 @@ export function physicsBlocks(ext) {
         blockType: 'reporter',
         text: t(text),
         arguments: args,
+        compile: 'sync',
         disableMonitor: true,
         ...extra
     });
@@ -424,6 +425,7 @@ export function physicsBlocks(ext) {
         blockType: 'Boolean',
         text: t(text),
         arguments: args,
+        compile: 'sync',
         // 问的是「我」：舞台监视器上没有「我」，不给那个勾
         disableMonitor: true,
         ...extra
@@ -469,7 +471,8 @@ export function physicsBlocks(ext) {
             cmd('changeMine', '把我的 [PROP] 增加 [VALUE]', {PROP: menu('props', 'mass'), VALUE: num(1)}, me),
             cmd('setFlag', '把我的 [FLAG] 设为 [ONOFF]', {FLAG: menu('flags', 'oneWay'), ONOFF: menu('onOffs', 'on')}, me),
             rep('myValue', '我的 [PROP]', {PROP: menu('myValues', 'vx')}, me),
-            rep('otherValue', '碰到的角色的 [PROP]', {PROP: menu('otherProps', 'x')}),
+            // 可以直接返回其他扩展写进角色变量的任意值，保留对 thenable 的等待。
+            rep('otherValue', '碰到的角色的 [PROP]', {PROP: menu('otherProps', 'x')}, {compile: null}),
             hat('whenImpact', '当我被撞的力度超过 [VALUE]', {VALUE: num(10)}, me),
 
             fold('运动', false),

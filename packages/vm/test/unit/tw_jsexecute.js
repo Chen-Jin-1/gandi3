@@ -19,6 +19,32 @@ test('all runtimeFunctions can be used together', t => {
     t.end();
 });
 
+test('取字符后转数字与直接读字符串一致，包括十进制位数变化的边界', t => {
+    const digit = evaluateRuntimeFunction('letterAsNumber');
+    const values = [0, -0, -123, 1.25, 1e-8, 1e21, NaN, Infinity, '0012', '文字3', true, ''];
+    for (let power = 1; power <= 1e15; power *= 10) values.push(power - 1, power, power + 1);
+    const positions = [-1, 0, 1.9, '2', NaN, ...Array.from({length: 17}, (_, i) => i + 1)];
+    for (const value of values) {
+        const expected = positions.map(i => +String(value)[(i | 0) - 1] || 0);
+        t.same(positions.map(i => digit(value, i)), expected, String(value));
+    }
+    t.end();
+});
+
+test('动态列表下标：读取和替换按相同规则取整，越界不写入、不标脏', t => {
+    const get = evaluateRuntimeFunction('listGet');
+    const replace = evaluateRuntimeFunction('listReplace');
+    for (const [index, item] of [[1, 'a'], [1.9, 'a'], ['2', 'b'], [2.5, 'b'], ['last', 'b'],
+        [0, ''], [-1, ''], [3, ''], [NaN, ''], [Infinity, ''], ['all', '']]) {
+        const list = {value: ['a', 'b'], _monitorUpToDate: true};
+        t.equal(get(list.value, index), item, String(index));
+        replace(list, index, 'x');
+        t.same(list.value, ['a', 'b'].map(v => v === item ? 'x' : v));
+        t.equal(list._monitorUpToDate, !item);
+    }
+    t.end();
+});
+
 test('comparison functions are equivalent to Cast.compare', t => {
     const VALUES = [
         0,

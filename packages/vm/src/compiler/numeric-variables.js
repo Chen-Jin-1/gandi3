@@ -412,9 +412,18 @@ const update = runtime => {
     // Ids and names an extension block refers to in its fields (menus included: a menu is an
     // extension-owned shadow block) or in the constants plugged into its inputs.
     const extensionIds = new Set(runtime._blockInfo.map(ci => ci.id));
+    const extensionOpcodes = new Map();
     const isExtensionOpcode = opcode => {
-        const i = opcode.indexOf('_');
-        return i > 0 && extensionIds.has(opcode.slice(0, i));
+        if (extensionOpcodes.has(opcode)) return extensionOpcodes.get(opcode);
+        // 扩展 id 自己也能带下划线，菜单影子又没有注册的积木元数据。
+        for (let i = opcode.indexOf('_'); i > 0; i = opcode.indexOf('_', i + 1)) {
+            if (extensionIds.has(opcode.slice(0, i))) {
+                extensionOpcodes.set(opcode, true);
+                return true;
+            }
+        }
+        extensionOpcodes.set(opcode, false);
+        return false;
     };
     const namedByExtensions = new Set();
     const addFieldValues = block => {
@@ -518,6 +527,7 @@ const update = runtime => {
         return proto && proto.mutation ? proto.mutation.proccode : null;
     };
 
+    const lookupBlock = ExtensionCompile.createBlockLookup(runtime);
     const classifyValue = (all, target, block) => {
         if (!block) return {numeric: true}; // missing input compiles to the constant 0
         if (NUMERIC_OPCODES.has(block.opcode)) return {numeric: true};
@@ -545,8 +555,9 @@ const update = runtime => {
             return {dependsOn: paramKey(proccode, index)};
         }
         // An extension block that declared `compile: {returns: 'number'}` is a number source too.
-        if (ExtensionCompile.enabled && block.opcode.indexOf('_') > 0) {
-            const spec = ExtensionCompile.specOf(runtime, block.opcode);
+        if (ExtensionCompile.enabled && extensionIds.size && isExtensionOpcode(block.opcode)) {
+            const info = lookupBlock(block.opcode);
+            const spec = info && info.info.compileSpec;
             if (spec && spec.returns === 'number') return {numeric: true};
         }
         return {numeric: false};

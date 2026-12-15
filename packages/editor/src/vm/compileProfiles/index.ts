@@ -23,6 +23,7 @@ import layerManager from './layerManager.json';
 import gandiKamera from './GandiKamera';
 import gandiTerminal from './GandiTerminal.json';
 import witCatInput from './WitCatInput';
+import {communityProfiles} from './communityProfiles';
 
 interface CompileProfile {
     id: string;
@@ -30,7 +31,7 @@ interface CompileProfile {
 }
 
 /*
- * 后九份只声明 sync（外加注释扩展的三个模板）：这些积木都是同步的，调用方式不变，只是不再让
+ * 只声明 sync 的积木仍然调用扩展原方法，但不再让
  * 用到它们的自制积木变成 generator —— 那样自制积木才能内联、调用不必走 yield*。每一块都对着
  * 扩展源码核过：不返回 Promise、不调 util.yield / startBranch、不改线程状态。文本扩展的
  * setText 返回 Promise.resolve()，所以一块都没写。
@@ -38,7 +39,7 @@ interface CompileProfile {
 const PROFILES: CompileProfile[] = [
     nonameawacomparisons, strmani, biter,
     lmscomments, dollyPro, moreDataTypes, moreDataTypesMarket, shikiScopeVar, arkosExtensions, stretch, layerManager,
-    gandiKamera, gandiTerminal, witCatInput
+    gandiKamera, gandiTerminal, witCatInput, ...communityProfiles
 ];
 
 /**

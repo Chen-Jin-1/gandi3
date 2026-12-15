@@ -183,11 +183,12 @@ test('真实 gandiParticles 同域双 VM 装载、refresh 和背景释放', {
     const hostInstance = host.runtime.ext_gandiParticles;
     t.teardown(() => hostInstance.controller.dispose());
     t.ok(category(host, 'gandiParticles'));
-    t.type(host.runtime._primitives.gandiParticles_rigCount, 'function');
+    t.type(host.runtime._primitives.gandiParticles_emitterValue, 'function');
     t.notOk(category(background, 'gandiParticles'));
-    t.notOk(background.runtime._primitives.gandiParticles_rigCount);
+    t.notOk(background.runtime._primitives.gandiParticles_emitterValue);
     await background.extensionManager.loadExtensionURL('https://extensions.test/gandi-particles.js');
     const backgroundInstance = background.runtime.ext_gandiParticles;
+    t.type(background.runtime._primitives.gandiParticles_emitterValue, 'function');
     t.teardown(() => backgroundInstance.controller.dispose());
     t.not(hostInstance, backgroundInstance, '真实 bundle 实例不共享');
     t.equal(host.runtime.extensionInstances.gandiParticles, hostInstance);
@@ -196,5 +197,5 @@ test('真实 gandiParticles 同域双 VM 装载、refresh 和背景释放', {
     t.equal(host.runtime.extensionInstances.gandiParticles, hostInstance, 'refresh 保留 host owning instance');
     background.disposeAll();
     t.ok(category(host, 'gandiParticles'));
-    t.type(host.runtime._primitives.gandiParticles_rigCount, 'function', '背景销毁后 host reporter 仍在');
+    t.type(host.runtime._primitives.gandiParticles_emitterValue, 'function', '背景销毁后 host reporter 仍在');
 });

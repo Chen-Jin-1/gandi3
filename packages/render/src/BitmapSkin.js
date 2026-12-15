@@ -28,6 +28,7 @@ class BitmapSkin extends Skin {
      */
     dispose () {
         if (this._texture) {
+            this._renderer._flushStampTexture(this._texture);
             this._renderer.gl.deleteTexture(this._texture);
             this._texture = null;
         }
@@ -80,6 +81,7 @@ class BitmapSkin extends Skin {
      * @fires Skin.event:WasAltered
      */
     setBitmap (bitmapData, costumeResolution, rotationCenter) {
+        if (this._texture) this._renderer._flushStampTexture(this._texture);
         if (!bitmapData.width || !bitmapData.height) {
             super.setEmptyImageData();
             return;

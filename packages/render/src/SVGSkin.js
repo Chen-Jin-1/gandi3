@@ -653,6 +653,7 @@ class SVGSkin extends Skin {
     dispose () {
         // Out of the queue first: a disposed skin must not reach the browser a
         // frame later.
+        if (this._pending && !this._imageRequested) this._renderer._unrequestedSVGs--;
         this._pending = null;
         if (this._idleQueued) {
             const at = idleQueue.indexOf(this);
@@ -900,6 +901,7 @@ class SVGSkin extends Skin {
             bytes: textureWidth * textureHeight * 4,
             used: budget.frame,
             release: () => {
+                renderer._flushStampTexture(texture);
                 gl.deleteTexture(texture);
                 if (this._scaledMIPs[level] === texture) {
                     this._scaledMIPs[level] = void 0;
@@ -1131,13 +1133,14 @@ class SVGSkin extends Skin {
      * Make the exact level ready for a draw that stays: a pen stamp is never drawn again, so the
      * stand-in `getTexture` may answer with would be left on the pen layer for good.
      * @param {Array<number>} scale - The scaling factors, as for getTexture.
+     * @returns {?WebGLTexture} 本次盖章要用的准确层级，还没准备好时返回 null。
      */
     prepareForStamp (scale) {
         this._wanted = true;
-        if (!this._svgImageLoaded) return;
+        if (!this._svgImageLoaded) return null;
         const level = this._levelFor(scale);
         this._noteLevel(level);
-        this._textureAt(level, 'now');
+        return this._textureAt(level, 'now');
     }
 
     /**
@@ -1650,6 +1653,7 @@ class SVGSkin extends Skin {
         this._scaledMIPs.forEach((oldMIP, level) => {
             const entry = this._mipEntries[level];
             if (entry) budget.remove(entry);
+            this._renderer._flushStampTexture(oldMIP);
             gl.deleteTexture(oldMIP);
         });
         this._scaledMIPs.length = 0;
@@ -1766,6 +1770,7 @@ class SVGSkin extends Skin {
          */
         // editor：造型编辑器写的，只有它才可能是合成造型（见 _startImage）。
         // 延后解析时 svgTag 是 null、svgData 是源文本，_parsePending 解析之后反过来。
+        if (!this._pending || this._imageRequested) this._renderer._unrequestedSVGs++;
         this._pending = parsed ?
             {svgTag: parsed.svgTag, svgData: null, x, y, width, height, editor: parsed.editor} :
             {svgTag: null, svgData, x, y, width, height, editor: false};
@@ -1878,6 +1883,7 @@ class SVGSkin extends Skin {
             return;
         }
         this._imageRequested = true;
+        this._renderer._unrequestedSVGs--;
         const svgTag = this._parsePending();
         if (svgTag === null) {
             // 延后解析才走得到这里：源文本解析不了。当场解析时这是 VM 那边的灰问号，这时 VM 早装完了，只能画成空的

@@ -963,6 +963,8 @@ class RenderWebGL extends EventEmitter {
          * @type {number}
          */
         this._compositeSkinCount = 0;
+        // 只有还没交给浏览器的 SVG 才能通过换造型预取来调整装载顺序。
+        this._unrequestedSVGs = 0;
 
         /**
          * 画合成造型的那一套（草稿纹理、模糊），第一次用到时才建。
@@ -1704,8 +1706,14 @@ class RenderWebGL extends EventEmitter {
         for (const skin of skins) {
             for (const drawable of skin._alteredDrawables) {
                 const m = drawable.customizedProjection || this._projection;
+                // 镜头扩展可以原地改矩阵，比较反算视野用的六个数。换画布时 PenSkin 会清掉记录。
+                const prev = skin._penProjection;
+                if (prev && m && skin.setView === OWN_SET_VIEW && prev[0] === m[0] && prev[1] === m[1] &&
+                    prev[2] === m[4] && prev[3] === m[5] && prev[4] === m[12] && prev[5] === m[13]) continue;
                 const view = viewOfProjection(m);
-                if (view) skin.setView(view[0], view[1], view[2], view[3]);
+                if (!view) continue;
+                if (skin.setView === OWN_SET_VIEW) skin._penProjection = [m[0], m[1], m[4], m[5], m[12], m[13]];
+                skin.setView(view[0], view[1], view[2], view[3]);
             }
         }
     }
@@ -4109,6 +4117,10 @@ class RenderWebGL extends EventEmitter {
         skin.prefetch();
     }
 
+    get hasSkinsToPrefetch () {
+        return this._unrequestedSVGs > 0;
+    }
+
     /**
      * 等着的矢量造型画好了的、等太久的，换上去。draw() 每次进来问一遍。
      * @param {boolean} [all] 不管画没画好，全部换上（要立刻按新造型算的地方用）。
@@ -4390,14 +4402,11 @@ class RenderWebGL extends EventEmitter {
             return;
         }
 
-        this._doExitDrawRegion();
-
         const skin = /** @type {PenSkin} */ this._allSkins[penSkinID];
         // 画笔层先挪到镜头下面（#363），图章才盖在看得见的地方
         this.syncPenViews();
 
         const gl = this._gl;
-        twgl.bindFramebufferInfo(gl, skin._framebuffer);
 
         // Limit size of viewport to the bounds around the stamp Drawable and create the projection matrix for the draw.
         // tw: scale for high quality render
@@ -4418,30 +4427,228 @@ class RenderWebGL extends EventEmitter {
             width = Math.ceil(width * skin.renderQuality);
             height = Math.ceil(height * skin.renderQuality);
         }
-        gl.viewport(x, y, width, height);
-        const projection = twgl.m4.ortho(bounds.left, bounds.right, bounds.top, bounds.bottom, -1, 1);
-
-        if (stampDrawable.skin && stampDrawable.skin.prepareForStamp) {
-            stampDrawable.skin.prepareForStamp([
-                stampDrawable._scale[0] * skin.renderQuality,
-                stampDrawable._scale[1] * skin.renderQuality
-            ]);
+        const plain = this._canStampDirectly(stampDrawable);
+        if (plain && skin instanceof PenSkin && this._queueStamp(skin, stampDrawable, bounds, x, y, width, height)) {
+            skin._markDirty(Math.floor(x) - 1, Math.floor(y) - 1, Math.ceil(x + width) + 1, Math.ceil(y + height) + 1);
+            return;
         }
-        // Draw the stamped sprite onto the PenSkin's framebuffer.
-        this._drawThese([stampID], ShaderManager.DRAW_MODE.default, projection, {
-            ignoreVisibility: true,
-            framebufferWidth: canvasW * skin.renderQuality,
-            framebufferHeight: canvasH * skin.renderQuality
-        });
+        this._doExitDrawRegion();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, skin._framebuffer ? skin._framebuffer.framebuffer : null);
+        gl.viewport(x, y, width, height);
+        const direct = plain && stampDrawable.skin instanceof BitmapSkin && this._drawBitmapStamp(stampDrawable, bounds);
+        if (!direct) {
+            const projection = twgl.m4.ortho(bounds.left, bounds.right, bounds.top, bounds.bottom, -1, 1);
+            if (stampDrawable.skin && stampDrawable.skin.prepareForStamp) {
+                stampDrawable.skin.prepareForStamp([
+                    stampDrawable._scale[0] * skin.renderQuality,
+                    stampDrawable._scale[1] * skin.renderQuality
+                ]);
+            }
+            this._drawThese([stampID], ShaderManager.DRAW_MODE.default, projection, {
+                ignoreVisibility: true,
+                framebufferWidth: canvasW * skin.renderQuality,
+                framebufferHeight: canvasH * skin.renderQuality
+            });
+        }
         // 画笔层的剪影只需重读这一块：图章画在 viewport 里，出不去（自定义投影也一样被裁在 viewport 里）。
         // 不是画笔层（扩展拿别的皮肤当画布）、没开高清却有倍数、或者绘制过程中 viewport 被别人改过
         // （扩展钩住了 _drawThese），就照原来整张标脏。四周各多留一格，吃掉 viewport 的取整。
         const scaled = this.useHighQualityRender || skin.renderQuality === 1;
-        if (scaled && typeof skin._markDirty === 'function' && this._viewportIs(gl, x, y, width, height)) {
+        if (scaled && typeof skin._markDirty === 'function' && (direct || this._viewportIs(gl, x, y, width, height))) {
             skin._markDirty(Math.floor(x) - 1, Math.floor(y) - 1, Math.ceil(x + width) + 1, Math.ceil(y + height) + 1);
         } else {
             skin._silhouetteDirty = true;
         }
+    }
+
+    _canStampDirectly (drawable) {
+        const skin = drawable.skin;
+        if (this._drawThese !== OWN_DRAW_THESE) {
+            // FX 代理和上下文保护的安装顺序不固定。只穿过这两层，中间有其他扩展就走完整绘制链。
+            const bridge = this[FX_DRAW_BRIDGE];
+            const context = this[FX_CONTEXT];
+            if ((context && context.blocked) || (bridge && bridge.entries.has(drawable.id))) return false;
+            let draw = this._drawThese;
+            if (context && context.samplingWrapper === draw) draw = context.samplingOriginal;
+            if (bridge && bridge.wrapper === draw) draw = bridge.original;
+            if (context && context.samplingWrapper === draw) draw = context.samplingOriginal;
+            if (draw !== OWN_DRAW_THESE) return false;
+        }
+        if (!this._isBatchable(drawable) || drawable.getUniforms !== OWN_DRAWABLE_UNIFORMS ||
+            skin.getUniforms !== OWN_SKIN_UNIFORMS || skin.isDrawingSurface || skin.renderSkeleton) return false;
+        if (skin instanceof SVGSkin) {
+            return skin._svgImageLoaded && skin.prepareForStamp === OWN_SVG_STAMP &&
+                skin.getTexture === OWN_SVG_TEXTURE && skin.useNearest === OWN_SVG_NEAREST;
+        }
+        return skin instanceof BitmapSkin && skin._texture && skin.getTexture === OWN_BITMAP_TEXTURE &&
+            skin.useNearest === OWN_NEAREST && !skin.prepareForStamp;
+    }
+
+    // 图章和角色共用实例缓冲。这里只保存盖章瞬间的变换、透明度和纹理，角色下一步就可以换造型。
+    _queueStamp (pen, drawable, bounds, x, y, width, height) {
+        if (!this._instancingSupported || !RenderWebGL.INSTANCING_ENABLED ||
+            (!this.useHighQualityRender && pen.renderQuality !== 1) ||
+            this._shaderManager._buildShader !== OWN_BUILD_SHADER) return false;
+        const uniforms = drawable.getUniforms();
+        const m = uniforms.u_modelMatrix;
+        // 斜边经过两次投影时，亚像素取整可能改变边界上的采样。只合并与坐标轴对齐的图章。
+        if (Math.abs(m[1]) > 1e-8 || Math.abs(m[4]) > 1e-8) return false;
+        // 凸包、舞台边缘可能把原来那个小 viewport 裁窄。整张图放不下时仍让 GPU 逐个裁剪。
+        const rx = (Math.abs(m[0]) + Math.abs(m[4])) * 0.5;
+        const ry = (Math.abs(m[1]) + Math.abs(m[5])) * 0.5;
+        if (m[12] - rx < bounds.left || m[12] + rx > bounds.right ||
+            m[13] - ry < bounds.bottom || m[13] + ry > bounds.top) return false;
+
+        const batch = this._stampBatch;
+        const skin = drawable.skin;
+        let source = skin._texture;
+        let nearest = true;
+        if (skin instanceof SVGSkin) {
+            // 图章会永久留下，必须取准确的 MIP。镜头改变画布尺寸时通用路径还会再换算缩放。
+            const native = pen._canvasNativeSize;
+            if (native[0] !== this._nativeSize[0] || native[1] !== this._nativeSize[1]) return false;
+            const scale = batch.scale;
+            scale[0] = drawable._scale[0] * pen.renderQuality;
+            scale[1] = drawable._scale[1] * pen.renderQuality;
+            source = skin.prepareForStamp(scale);
+            if (!source) return false;
+            nearest = skin.useNearest(scale, drawable);
+        }
+        if (batch.pen !== pen) {
+            // 所有画笔层共用一个绘制区，换目标时 enterDrawRegion 不能靠区号辨别。
+            if (batch.pen) this._doExitDrawRegion();
+            const shader = this._shaderManager.getShader(ShaderManager.DRAW_MODE.default, 0, 'instancedSingle');
+            if (!shader) return false;
+            this.enterDrawRegion(batch);
+            batch.shader = shader;
+            batch.pen = pen;
+        }
+        // 线性采样在图集里多一次坐标换算，高清画笔的半透明边缘会差一个色阶。给它独立的纹理槽。
+        const entry = nearest ? this._stampAtlasEntry(source) : null;
+        const texture = entry ? entry.page : source;
+        const filter = !entry && nearest ? this._gl.NEAREST : this._gl.LINEAR;
+        // 整批共用一张图或同一页图集时，直接复用第一个槽。
+        let slot = batch.textures[0] === texture ? 0 : batch.textures.indexOf(texture, 1);
+        if (slot < 0 && batch.textures.length === 1 && batch.multiShader === undefined) {
+            batch.multiShader = this._shaderManager.getShader(ShaderManager.DRAW_MODE.default, 0, true);
+        }
+        if (batch.count === this._instanceCapacity || (slot >= 0 && batch.filters[slot] !== filter) ||
+            (slot < 0 && batch.textures.length >= (batch.multiShader ? this._instanceSlots : 1))) {
+            this._flushStamps();
+            slot = -1;
+        }
+        if (slot < 0) {
+            slot = batch.textures.length;
+            batch.textures.push(texture);
+            batch.filters.push(filter);
+        }
+        // 把逐张图的 viewport 变换折进模型矩阵。高清画笔的宽高会向上取整，不能直接乘 renderQuality。
+        const sx = width / bounds.width;
+        const sy = height / bounds.height;
+        const i = batch.count * 4;
+        const linear = this._instanceLinear;
+        const data = this._instanceData;
+        linear[i] = m[0] * sx;
+        linear[i + 1] = -m[1] * sy;
+        linear[i + 2] = m[4] * sx;
+        linear[i + 3] = -m[5] * sy;
+        data[i] = Math.trunc(x) + ((m[12] - bounds.left) * sx);
+        data[i + 1] = Math.trunc(y) + ((bounds.top - m[13]) * sy);
+        data[i + 2] = slot;
+        data[i + 3] = drawable.enabledEffects === 0 ? 1 : uniforms.u_ghost;
+        const uv = this._instanceUV;
+        if (entry) {
+            uv[i] = entry.x;
+            uv[i + 1] = entry.y;
+            uv[i + 2] = -entry.width;
+            uv[i + 3] = entry.height;
+        } else {
+            uv.fill(0, i, i + 4);
+        }
+        batch.count++;
+        return true;
+    }
+
+    // 同一造型不用新建图集。一帧内换图超过普通合批的纹理槽数，再和舞台角色共用图集。
+    _stampAtlasEntry (source) {
+        if (!RenderWebGL.ATLAS_ENABLED || !source._atlasInfo) return null;
+        const batch = this._stampBatch;
+        if (!this._atlas) {
+            if (batch.frame !== this._frameId) {
+                batch.frame = this._frameId;
+                batch.switches = 0;
+                batch.previous = null;
+            }
+            if (batch.previous !== source) {
+                batch.previous = source;
+                batch.switches++;
+            }
+            if (batch.switches <= this._instanceSlots) return null;
+            batch.previous = null;
+        }
+        const atlas = this._getAtlas();
+        if (!batch.count) atlas.beginPass();
+        return atlas.place(source);
+    }
+
+    _flushStamps () {
+        const {pen, count, textures, filters, shader, multiShader} = this._stampBatch;
+        const gl = this._gl;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, pen._framebuffer.framebuffer);
+        gl.viewport(0, 0, pen._size[0], pen._size[1]);
+        const projection = twgl.m4.ortho(0, pen._size[0], 0, pen._size[1], -1, 1, this._stampProjection);
+        for (let i = 0; i < textures.length; i++) this._setTextureMinMag(textures[i], filters[i]);
+        this._instanceDepth.fill(0, 0, count);
+        this._uploadInstances(count, false);
+        if (textures.length === 1) {
+            this._drawInstances(shader, this._getSingleTextureUniforms(textures[0], projection), count, false);
+        } else {
+            this._drawInstances(multiShader, this._getInstanceUniforms(textures, projection), count, false);
+        }
+        textures.length = 0;
+        filters.length = 0;
+        this._stampBatch.count = 0;
+    }
+
+    // 位图重新上传或 SVG 释放某一级纹理前，先提交引用它的图章。
+    _flushStampTexture (texture) {
+        if (this._stampBatch.previous === texture) this._stampBatch.previous = null;
+        if (this._stampBatch.textures.includes(texture)) this._doExitDrawRegion();
+    }
+
+    _drawBitmapStamp (drawable, bounds) {
+        const gl = this._gl;
+        const skin = drawable.skin;
+        if (drawable.enabledEffects !== 0 || !gl.createVertexArray) return false;
+
+        const shader = this._shaderManager.getShader(ShaderManager.DRAW_MODE.default, 0);
+        if (!shader) return false;
+        if (this._stampShader !== shader) {
+            // 扩展替换过的程序可能要额外的 uniform，交给通用绘制。
+            const setters = shader.uniformSetters;
+            if (!setters || !setters.u_projectionMatrix || !setters.u_modelMatrix || !setters.u_skin ||
+                Object.keys(setters).length !== 3) return false;
+            const vao = twgl.createVAOFromBufferInfo(gl, shader, this._bufferInfo);
+            if (!vao) return false;
+            if (this._stampVao) gl.deleteVertexArray(this._stampVao);
+            this._stampVao = vao;
+            this._stampShader = shader;
+        }
+        const texture = skin._texture;
+        const projection = twgl.m4.ortho(bounds.left, bounds.right, bounds.top, bounds.bottom, -1, 1, this._stampProjection);
+        gl.useProgram(shader.program);
+        this._setTextureMinMag(texture, gl.NEAREST);
+        const setters = shader.uniformSetters;
+        setters.u_projectionMatrix(projection);
+        setters.u_modelMatrix(drawable.getUniforms().u_modelMatrix);
+        setters.u_skin(texture);
+        gl.bindVertexArray(this._stampVao);
+        try {
+            gl.drawArrays(gl.TRIANGLES, 0, this._bufferInfo.numElements);
+        } finally {
+            gl.bindVertexArray(null);
+        }
+        return true;
     }
 
     /**
@@ -4468,6 +4675,26 @@ class RenderWebGL extends EventEmitter {
      * @private
      */
     _createGeometry () {
+        // WebGL 上下文恢复时顶点缓冲也会重建。
+        this._stampShader = null;
+        this._stampVao = null;
+        this._stampProjection = twgl.m4.identity();
+        this._stampBatch = {
+            pen: null,
+            count: 0,
+            textures: [],
+            filters: [],
+            scale: [0, 0],
+            frame: -1,
+            switches: 0,
+            previous: null,
+            enter: () => {},
+            exit: () => {
+                this._flushStamps();
+                this._stampBatch.pen = null;
+                this._gl.bindFramebuffer(this._gl.FRAMEBUFFER, null);
+            }
+        };
         const quad = {
             a_position: {
                 numComponents: 2,
@@ -4566,17 +4793,11 @@ class RenderWebGL extends EventEmitter {
         let capacity = this._instanceCapacity;
         while (capacity < count) capacity *= 2;
         this._instanceCapacity = capacity;
-        const gl = this._gl;
         this._instanceLinear = new Float32Array(capacity * 4);
         this._instanceData = new Float32Array(capacity * 4);
         this._instanceDepth = new Float32Array(capacity);
         this._instanceUV = new Float32Array(capacity * 4);
         if (this._instanceReversed) this._instanceReversed = null;
-        for (const [name, data] of [['a_instanceLinear', this._instanceLinear], ['a_instanceData', this._instanceData],
-            ['a_instanceDepth', this._instanceDepth], ['a_instanceUV', this._instanceUV]]) {
-            gl.bindBuffer(gl.ARRAY_BUFFER, this._instanceBufferInfo.attribs[name].buffer);
-            gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
-        }
     }
 
     /**
@@ -4754,14 +4975,17 @@ class RenderWebGL extends EventEmitter {
     _drawInstancedRun (drawables, start, end, textures, slots, projection, lit = false, earlyZ = false,
         rects = null, nearest = null) {
         const gl = this._gl;
+        const single = !lit && textures.length === 1;
         const shader = this._shaderManager.getShader(
             ShaderManager.DRAW_MODE.default,
             lit ? ShaderManager.EXTRA_EFFECT_INFO.lit.mask : 0,
-            true
+            single ? 'instancedSingle' : true
         );
         // A program that failed to build is null; see _drawThese.
         if (!shader) return false;
         const count = end - start;
+        // 画笔区可能还占着这组实例缓冲，先交完图章再填入角色。
+        this._doExitDrawRegion();
         // 不透明那一遍的程序编不出来就照原来一遍画完
         const opaqueShader = earlyZ && !lit && count >= RenderWebGL.EARLY_Z_MIN_SPRITES ?
             this._shaderManager.getShader(ShaderManager.DRAW_MODE.default, 0, 'instancedOpaque') : null;
@@ -4814,22 +5038,8 @@ class RenderWebGL extends EventEmitter {
             data[base + 1] = matrix[m + 13];
         }
 
-        // A batch is its own region: the program, buffers and divisors all change.
-        this._doExitDrawRegion();
-        this._regionId = null;
-
-        // Kept in one reused object rather than assembled per batch. Slots the batch does not use get the
-        // first texture: every sampler the program declares must point at a texture.
-        if (!this._instanceUniforms) {
-            this._instanceUniforms = {u_projectionMatrix: null, u_skin: null, u_skin1: null, u_skin2: null,
-                u_skin3: null, u_skin4: null, u_skin5: null, u_skin6: null, u_skin7: null};
-            this._instanceUniforms.u_atlasInvSize = [1, 1];
-        }
-        const u = this._instanceUniforms;
-        u.u_projectionMatrix = projection;
-        if (this._atlas) u.u_atlasInvSize = this._atlas.invPageSize;
-        u.u_skin = textures[0];
-        for (let t = 1; t < 8; t++) u[`u_skin${t}`] = t < textures.length ? textures[t] : textures[0];
+        const u = single && !opaqueShader ? this._getSingleTextureUniforms(textures[0], projection) :
+            this._getInstanceUniforms(textures, projection);
 
         if (opaqueShader) {
             // 第一遍要从前往后：倒过来的一份传上去（顺着内存拷，很便宜），第二遍再传正着的
@@ -4854,6 +5064,26 @@ class RenderWebGL extends EventEmitter {
         this._uploadInstances(count, false);
         this._drawInstances(shader, u, count, lit, drawables, start);
         return true;
+    }
+
+    _getSingleTextureUniforms (texture, projection) {
+        if (!this._singleUniforms) this._singleUniforms = {u_atlasInvSize: [1, 1]};
+        const u = this._singleUniforms;
+        u.u_projectionMatrix = projection;
+        if (this._atlas) u.u_atlasInvSize = this._atlas.invPageSize;
+        u.u_skin = texture;
+        return u;
+    }
+
+    _getInstanceUniforms (textures, projection) {
+        if (!this._instanceUniforms) this._instanceUniforms = {u_atlasInvSize: [1, 1]};
+        const u = this._instanceUniforms;
+        u.u_projectionMatrix = projection;
+        if (this._atlas) u.u_atlasInvSize = this._atlas.invPageSize;
+        u.u_skin = textures[0];
+        // 每个采样器都必须有纹理，空槽复用第一张。
+        for (let t = 1; t < 8; t++) u[`u_skin${t}`] = textures[t] || textures[0];
+        return u;
     }
 
     /**
@@ -4901,14 +5131,15 @@ class RenderWebGL extends EventEmitter {
             uv = rev.uv;
         }
         const attribs = this._instanceBufferInfo.attribs;
+        // 每批完整替换，允许驱动把上一批还在用的存储留给 GPU。高频覆盖同一段在部分 OpenGL 驱动上会卡死。
         gl.bindBuffer(gl.ARRAY_BUFFER, attribs.a_instanceLinear.buffer);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, linear.subarray(0, count * 4));
+        gl.bufferData(gl.ARRAY_BUFFER, linear.subarray(0, count * 4), gl.STREAM_DRAW);
         gl.bindBuffer(gl.ARRAY_BUFFER, attribs.a_instanceData.buffer);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, data.subarray(0, count * 4));
+        gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, count * 4), gl.STREAM_DRAW);
         gl.bindBuffer(gl.ARRAY_BUFFER, attribs.a_instanceDepth.buffer);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, depth.subarray(0, count));
+        gl.bufferData(gl.ARRAY_BUFFER, depth.subarray(0, count), gl.STREAM_DRAW);
         gl.bindBuffer(gl.ARRAY_BUFFER, attribs.a_instanceUV.buffer);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, uv.subarray(0, count * 4));
+        gl.bufferData(gl.ARRAY_BUFFER, uv.subarray(0, count * 4), gl.STREAM_DRAW);
     }
 
     /**
@@ -4924,11 +5155,24 @@ class RenderWebGL extends EventEmitter {
     _drawInstances (shader, uniforms, count, lit, drawables, start) {
         const gl = this._gl;
         gl.useProgram(shader.program);
-        twgl.setBuffersAndAttributes(gl, shader, this._instanceBufferInfo);
         twgl.setUniforms(shader, uniforms);
         if (lit) {
             twgl.setUniforms(shader, this.lighting.batchUniforms(this._allDrawables[drawables[start]]));
         }
+        // 顶点缓冲扩容时仍用原来的 buffer，VAO 可随程序一直复用到上下文重建。
+        if (gl.createVertexArray && !shader._instanceVao) {
+            shader._instanceVao = twgl.createVAOFromBufferInfo(gl, shader, this._instanceBufferInfo);
+        }
+        if (shader._instanceVao) {
+            gl.bindVertexArray(shader._instanceVao);
+            try {
+                gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
+            } finally {
+                gl.bindVertexArray(null);
+            }
+            return;
+        }
+        twgl.setBuffersAndAttributes(gl, shader, this._instanceBufferInfo);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
 
         /*
@@ -6079,6 +6323,17 @@ RenderWebGL.FBO_READ_GRACE_FRAMES = 30;
 
 // 判断「方法被扩展换过没有」用的原函数（_canDrawDirect）。换过就退回老路径。
 const OWN_DRAW_THESE = RenderWebGL.prototype._drawThese;
+const FX_DRAW_BRIDGE = Symbol.for('gandi.fx.draw.v1');
+const FX_CONTEXT = Symbol.for('gandi.fx.context.v1');
+const OWN_SVG_STAMP = SVGSkin.prototype.prepareForStamp;
+const OWN_SVG_NEAREST = SVGSkin.prototype.useNearest;
+const OWN_SVG_TEXTURE = SVGSkin.prototype.getTexture;
+const OWN_SET_VIEW = PenSkin.prototype.setView;
+const OWN_BUILD_SHADER = ShaderManager.prototype._buildShader;
+const OWN_DRAWABLE_UNIFORMS = Drawable.prototype.getUniforms;
+const OWN_SKIN_UNIFORMS = Skin.prototype.getUniforms;
+const OWN_BITMAP_TEXTURE = BitmapSkin.prototype.getTexture;
+const OWN_NEAREST = Skin.prototype.useNearest;
 const OWN_EXEC_POST_PROCESSING = GandiShaderManager.prototype.execPostProcessingRender;
 const OWN_SYNC = GandiShaderManager.prototype.sync;
 

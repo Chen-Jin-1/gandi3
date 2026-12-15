@@ -4,6 +4,7 @@ const path = require('path');
 const VirtualMachine = require('../../src/virtual-machine');
 const sb3 = require('../../src/serialization/sb3');
 const JSGenerator = require('../../src/compiler/jsgen');
+const NumericVariables = require('../../src/compiler/numeric-variables');
 
 // 用真正的 URL 装载、扩展注册、项目反序列化和调度器，避免只测伪造的 IR 元数据。
 const source = `(() => {
@@ -154,12 +155,14 @@ test('registered extension ids containing underscores', async t => {
     vm.extensionManager.registerExtension('dynamic_compile', instance);
     const target = vm.runtime.targets.find(item => !item.isStage);
     target.createVariable('value', 'value', '');
+    target.createVariable('menuRef', 'menuRef', '');
     target.blocks._blocks = {};
     target.blocks._scripts = [];
     const blocks = {
         flag: {opcode: 'event_whenflagclicked', next: 'set', parent: null, inputs: {}, fields: {}, topLevel: true},
         set: {opcode: 'data_setvariableto', next: null, parent: 'flag', inputs: {VALUE: [3, 'reporter', [10, '']]}, fields: {VARIABLE: ['value', 'value']}},
-        reporter: {opcode: 'dynamic_compile_value', next: null, parent: 'set', inputs: {}, fields: {}}
+        reporter: {opcode: 'dynamic_compile_value', next: null, parent: 'set', inputs: {}, fields: {}},
+        menu: {opcode: 'dynamic_compile_menu_names', next: null, parent: null, inputs: {}, fields: {names: ['menuRef', null]}, shadow: true}
     };
     sb3.deserializeBlocks(blocks);
     for (const block of Object.values(blocks)) target.blocks.createBlock(block);
@@ -170,6 +173,7 @@ test('registered extension ids containing underscores', async t => {
     t.ok(vm.runtime.threads.every(thread => thread.isCompiled), 'full opcode finds registered metadata');
     await stepUntilDone(vm.runtime);
     t.equal(target.variables.value.value, 14, 'registered reporter is executed');
+    t.notOk(NumericVariables.isSlotted(target.variables.menuRef), 'extension menu references protect named variables');
     t.same(errors, [], 'no unknown input errors');
     instance.n = 21;
     const category = vm.runtime._blockInfo.find(info => info.id === 'dynamic_compile');
@@ -186,7 +190,7 @@ test('registered extension ids containing underscores', async t => {
 // 可选兄弟仓库集成：用发给浏览器的真实粒子 bundle、真实 rig 和真实粒子池，不替换块实现。
 const particlesBundle = path.resolve(__dirname, '../../../editor/public/engine/gandi-particles.js');
 for (const compiled of [false, true]) {
-    test(`actual gandiParticles rigCount ${compiled ? 'compiled' : 'interpreted'}`, {
+    test(`actual gandiParticles emitterValue ${compiled ? 'compiled' : 'interpreted'}`, {
         skip: !fs.existsSync(particlesBundle) && 'Sibling GUI particles bundle is not available'
     }, async t => {
         const vm = new VirtualMachine();
@@ -199,6 +203,10 @@ for (const compiled of [false, true]) {
         const extension = vm.runtime.ext_gandiParticles;
         t.teardown(() => extension.controller.dispose());
         t.ok(vm.extensionManager.isExtensionLoaded('gandiParticles'), 'actual extension URL is loaded');
+        const category = vm.runtime._blockInfo.find(info => info.id === 'gandiParticles');
+        const sync = opcode => Boolean(category.blocks.find(block => block.info.opcode === opcode).info.compileSpec?.sync);
+        t.ok(sync('burstEmitter') && sync('emitterValue'), 'burst and read are synchronous');
+        t.notOk(sync('playWait') || sync('fadeEmitter'), 'play and fade can suspend the thread');
         const target = vm.runtime.targets.find(item => !item.isStage);
         target.extensionStorage['gandi3.engine'] = {
             marks: [], objects: {'': {items: {emitter: [{id: 'fixture', name: 'fixture', asset: 'fire', trigger: 'manual'}]}}}, costumes: {}
@@ -209,9 +217,9 @@ for (const compiled of [false, true]) {
         target.blocks._scripts = [];
         const blocks = {
             flag: {opcode: 'event_whenflagclicked', next: 'burst', parent: null, inputs: {}, fields: {}, topLevel: true},
-            burst: {opcode: 'gandiParticles_rigBurst', next: 'set', parent: 'flag', inputs: {NAME: str('all'), COUNT: [1, [4, '14']]}, fields: {}},
+            burst: {opcode: 'gandiParticles_burstEmitter', next: 'set', parent: 'flag', inputs: {NAME: str('_mine_'), COUNT: [1, [4, '14']]}, fields: {}},
             set: {opcode: 'data_setvariableto', next: null, parent: 'burst', inputs: {VALUE: [3, 'reporter', [10, '']]}, fields: {VARIABLE: ['count', 'count']}},
-            reporter: {opcode: 'gandiParticles_rigCount', next: null, parent: 'set', inputs: {NAME: str('all')}, fields: {}}
+            reporter: {opcode: 'gandiParticles_emitterValue', next: null, parent: 'set', inputs: {NAME: str('_mine_'), PROP: str('count')}, fields: {}}
         };
         sb3.deserializeBlocks(blocks);
         for (const block of Object.values(blocks)) target.blocks.createBlock(block);
@@ -222,7 +230,11 @@ for (const compiled of [false, true]) {
         t.equal(vm.runtime.threads[0].isCompiled, compiled, 'thread actually uses requested execution mode');
         await stepUntilDone(vm.runtime);
         t.equal(target.variables.count.value, 14, 'real particle command and reporter produce count14');
-        t.equal(extension.rigCount({NAME: 'all'}, {target}), 14, 'real particle pool contains fourteen particles');
+        t.equal(extension.emitterValue({NAME: 'fixture', PROP: 'count'}, {target}), 14, 'real particle pool contains fourteen particles');
+        extension.setEmitter({NAME: 'fixture', PROP: 'size', VALUE: 150}, {target});
+        t.equal(extension.emitterValue({NAME: '_mine_', PROP: 'size'}, {target}), 150, 'reads see the latest override');
+        extension.resetEmitter({NAME: '_mine_'}, {target});
+        t.equal(extension.emitterValue({NAME: 'fixture', PROP: 'size'}, {target}), 100, 'reset restores the original size');
         t.same(errors, [], 'no IR unknown input or other compiler errors');
     });
 }

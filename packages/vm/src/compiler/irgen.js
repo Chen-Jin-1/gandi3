@@ -134,7 +134,7 @@ const parseProcedureCode = variant => variant.substring(1);
 const parseIsWarp = variant => variant.charAt(0) === 'W';
 
 class ScriptTreeGenerator {
-    constructor (thread) {
+    constructor (thread, lookupBlock = ExtensionCompile.createBlockLookup(thread.target.runtime)) {
         /** @private */
         this.thread = thread;
         /** @private */
@@ -143,6 +143,7 @@ class ScriptTreeGenerator {
         this.blocks = thread.blockContainer;
         /** @private */
         this.runtime = this.target.runtime;
+        this.getBlockInfo = lookupBlock;
         /** @private */
         this.stage = this.runtime.getTargetForStage();
 
@@ -217,10 +218,6 @@ class ScriptTreeGenerator {
         // Flyout blocks are stored in a special container.
         return this.blocks.getBlock(blockId) || this.blocks.runtime.flyoutBlocks.getBlock(blockId);
 
-    }
-
-    getBlockInfo (fullOpcode) {
-        return ExtensionCompile.lookupBlockInfo(this.runtime, fullOpcode);
     }
 
     /**
@@ -2282,6 +2279,11 @@ class ScriptTreeGenerator {
          * script to be a generator; a branch template yields through its substacks and `$YIELD`.
          */
         let compile = (ExtensionCompile.enabled && blockInfo && blockInfo.info && blockInfo.info.compileSpec) || null;
+        // 注册后其他扩展仍可能替换原语或实例方法，编译时再确认同步声明和融合规则适用。
+        if (compile && compile.isCurrent &&
+            (blockInfo.info.func !== this.runtime.getOpcodeFunction(block.opcode) || !compile.isCurrent(block))) {
+            compile = null;
+        }
         if (!compile && !blockInfo && SYNC_COMPAT_BLOCKS.has(block.opcode) && this.runtime._corePrimitives &&
             this.runtime._primitives[block.opcode] === this.runtime._corePrimitives[block.opcode]) {
             compile = SYNC_COMPAT_SPEC;
@@ -2334,7 +2336,7 @@ class ScriptTreeGenerator {
             }
         }
 
-        return {
+        const node = {
             kind: 'compat',
             id: block.id,
             opcode: block.opcode,
@@ -2347,6 +2349,11 @@ class ScriptTreeGenerator {
             paramScope,
             compile
         };
+        // 先完整下降所有输入，再由编辑器把相邻的已知 reporter 合成一个表达式。
+        if (compile && compile.fuse && blockType === BlockType.REPORTER) {
+            return compile.fuse(node) || node;
+        }
+        return node;
     }
 
     /**
@@ -2675,7 +2682,8 @@ class IRGenerator {
      * @returns {IntermediateRepresentation} Intermediate representation.
      */
     generate () {
-        const entry = this.generateScriptTree(new ScriptTreeGenerator(this.thread), this.thread.topBlock);
+        const lookupBlock = ExtensionCompile.createBlockLookup(this.thread.target.runtime);
+        const entry = this.generateScriptTree(new ScriptTreeGenerator(this.thread, lookupBlock), this.thread.topBlock);
 
         // Compile any required procedures.
         // As procedures can depend on other procedures, this process may take several iterations.
@@ -2693,7 +2701,7 @@ class IRGenerator {
                     this.addProcedureDependencies(result.asyncProcedures);
                 } else {
                     const isWarp = parseIsWarp(procedureVariant);
-                    const generator = new ScriptTreeGenerator(this.thread);
+                    const generator = new ScriptTreeGenerator(this.thread, lookupBlock);
                     generator.setProcedureVariant(procedureVariant, target);
                     if (isWarp) generator.enableWarp();
                     const compiledProcedure = this.generateScriptTree(generator, definitionId);

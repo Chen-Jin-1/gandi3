@@ -1,5 +1,6 @@
 const dispatch = require('../dispatch/central-dispatch');
 const ExtensionCompile = require('../compiler/extension-compile');
+const ExtensionExpression = require('../compiler/extension-expression');
 const log = require('../util/log');
 const maybeFormatMessage = require('../util/maybe-format-message');
 const BlockType = require('./block-type');
@@ -803,6 +804,18 @@ class ExtensionManager {
         extensionInfo.name = extensionInfo.name || extensionInfo.id;
         extensionInfo.blocks = extensionInfo.blocks || [];
         extensionInfo.targetTypes = extensionInfo.targetTypes || [];
+        // 整份配置依赖特定实现时，每次注册或刷新都要重新核对。未知版本仍使用扩展自己的声明。
+        let profile = this.compileProfiles[extensionInfo.id];
+        if (profile && typeof profile.matches === 'function') {
+            try {
+                if (dispatch._isRemoteService(serviceName) || !profile.matches(dispatch.services[serviceName])) {
+                    profile = null;
+                }
+            } catch (e) {
+                log.warn(`compile profile ${extensionInfo.id}: version check failed`, e);
+                profile = null;
+            }
+        }
         extensionInfo.blocks = extensionInfo.blocks.reduce(
             (results, blockInfo) => {
                 try {
@@ -813,7 +826,7 @@ class ExtensionManager {
                     ) {
                         result = blockInfo;
                     } else {
-                        result = this._prepareBlockInfo(serviceName, blockInfo, extensionInfo);
+                        result = this._prepareBlockInfo(serviceName, blockInfo, extensionInfo, profile);
                     }
                     results.push(result);
                 } catch (e) {
@@ -929,10 +942,11 @@ class ExtensionManager {
      * @param {string} serviceName - the name of the service hosting this extension block
      * @param {ExtensionBlockMetadata} blockInfo - the block info from the extension
      * @param {ExtensionInfo} extensionInfo - the extension this block belongs to; supplies id and menus
+     * @param {?object} profile 通过版本检查的编译配置
      * @returns {ExtensionBlockMetadata} - a new block info object which has values for all relevant optional fields.
      * @private
      */
-    _prepareBlockInfo (serviceName, blockInfo, extensionInfo) {
+    _prepareBlockInfo (serviceName, blockInfo, extensionInfo, profile) {
         if (blockInfo.blockType === BlockType.XML) {
             blockInfo = Object.assign({}, blockInfo);
             blockInfo.xml = String(blockInfo.xml) || '';
@@ -1067,14 +1081,29 @@ class ExtensionManager {
              * The extension's own `compile` wins; a profile shipped with the editor fills in for
              * extensions nobody maintains any more.
              */
-            const profile = this.compileProfiles[extensionInfo.id];
-            if (typeof blockInfo.compile === 'undefined' && profile && profile.blocks &&
-                Object.prototype.hasOwnProperty.call(profile.blocks, blockInfo.opcode)) {
+            const fromProfile = typeof blockInfo.compile === 'undefined' && profile && profile.blocks &&
+                Object.prototype.hasOwnProperty.call(profile.blocks, blockInfo.opcode) &&
+                (!profile.matches || (!blockInfo.isDynamic && funcName === blockInfo.opcode));
+            if (fromProfile) {
                 blockInfo.compile = profile.blocks[blockInfo.opcode];
             }
             const compileSpec = ExtensionCompile.normalize(blockInfo, extensionInfo.id);
+            if (fromProfile && compileSpec && typeof profile.isCurrent === 'function') {
+                const instance = dispatch.services[serviceName];
+                compileSpec.isCurrent = block => profile.isCurrent(instance, funcName, block);
+            }
+            if (fromProfile && compileSpec && typeof blockInfo.compile.fuse === 'function') {
+                compileSpec.fuse = blockInfo.compile.fuse;
+            }
             if (compileSpec) blockInfo.compileSpec = compileSpec;
             this._installFastPath(profile, blockInfo, serviceName);
+            // 编辑器只补了同步声明时，仍可针对原方法做热点优化。扩展自己的声明和替身优先。
+            const syncOnly = fromProfile && compileSpec && compileSpec.sync && !compileSpec.js &&
+                !compileSpec.fuse && !blockInfo.compile.fast;
+            if ((typeof blockInfo.compile === 'undefined' || syncOnly) && !blockInfo.isDynamic && !dispatch._isRemoteService(serviceName) &&
+                (blockInfo.blockType === BlockType.REPORTER || blockInfo.blockType === BlockType.BOOLEAN)) {
+                ExtensionExpression.register(blockInfo.func, dispatch.services[serviceName], funcName);
+            }
             break;
         }
         }
