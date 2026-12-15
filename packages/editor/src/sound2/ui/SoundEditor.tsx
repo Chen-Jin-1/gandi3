@@ -265,9 +265,7 @@ const SHAPES_FOR: Record<SoundKind, ShapeTab[]> = {
     score: [
         {value: 'score', icon: 'notes', label: tm('编曲')},
         {value: 'wave', icon: 'wave', label: tm('波形')},
-        {value: 'spectrum', icon: 'spectrum', label: tm('频谱')},
-        // 官方入口之后才是 Plus：不抢原编辑器的位置。
-        {value: 'plus', icon: 'staff', label: tm('Plus')}
+        {value: 'spectrum', icon: 'spectrum', label: tm('频谱')}
     ],
     instrument: [INSTRUMENT_SHAPE]
 };
@@ -2401,6 +2399,8 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     }, [currentKind, tweakable]);
 
     useEffect(() => {
+        // Plus 是隐藏模式，不在形态列表里；不能因为“列表里没有”就被重置。
+        if (shape === 'plus') return;
         if (!shapes.some(s => s.value === shape)) {
             setShape(shapes[0].value);
         }
@@ -3556,7 +3556,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 采样只有波形/频谱，乐曲多一个编谱，音色只有音色。第一版四个
                   * 常驻按钮，结果四分之三的时候点过去都是"这不是那个"的空状态。
                   */}
-                {shapes.length > 1 ? (
+                {shape !== 'plus' && shapes.length > 1 ? (
                     <div className="s2-float is-shapes">
                         {shapes.map(s => (
                             <Btn

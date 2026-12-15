@@ -1,4 +1,4 @@
-> 同一首乐曲还有一个独立的「Plus」标签页，见 [gandi3-music-editor-plus.md](gandi3-music-editor-plus.md)。原编曲页保持不变。
+> 另有独立入口「添加声音 → 新建乐曲Plus」，见 [gandi3-music-editor-plus.md](gandi3-music-editor-plus.md)。原编曲页保持不变。
 
 # 编曲台
 
