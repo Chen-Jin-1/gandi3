@@ -1,8 +1,7 @@
 /**
  * 「Kamera 相机」（GandiKamera）的编译配置。
  *
- * 同步积木与已知安装器的轻量包装保持原有编译/调用语义。只对源码哈希匹配的
- * tryHackedFunction 应用替身：按实例记录它实际安装的属性，而非快照整个原型。
+ * 只对源码哈希匹配的安装器、跟随时序、镜头插值与查询应用替身，按实例记录实际安装的属性。
  * dispose 只撤回仍属于此实例的包装和记号；后来安装的其它包装不会被覆盖。
  * Kamera 的延迟安装回调可能仍存在，dispose 后此安装器不再接受新钩子。
  * 这不声称清理未知版本或扩展的其它定时器/状态。
@@ -11,19 +10,27 @@
 type Hook = (this: unknown, original: unknown, ...args: unknown[]) => unknown;
 type Target = Record<string, unknown>;
 import {constructKnownCamera, disposeKnownCameraConstruction} from './cameraLifecycle';
+import {installCameraMotion} from './cameraMotion';
+import {fnv, sourceOf} from './methodSource';
 
 type CameraInstance = {tryHackedFunction?: unknown; dispose?: unknown};
+type Install = (target: Target, name: string, hook: Hook) => void;
+type Original = (this: unknown, ...args: unknown[]) => unknown;
+
+interface FollowCamera extends CameraInstance {
+    runtime: Target;
+    AFC: {enabled: boolean};
+    lastData: unknown;
+    getCamData(): unknown;
+    updateCamera(): void;
+    interpolateCamera(progress: number): void;
+    calculateAFC(): void;
+}
 
 /** 写替身时 Kamera 的 tryHackedFunction 源码的 FNV-1a 哈希。 */
 const KNOWN = '7a17d4a7';
 /** Kamera 用来标记已经安装的函数。 */
 const MARK = 'GandiKamera_origFun';
-
-const fnv = (s: string): string => {
-    let h = 2166136261;
-    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
-    return h.toString(16);
-};
 
 const sameDescriptor = (left: PropertyDescriptor | undefined, right: PropertyDescriptor | undefined): boolean =>
     !!left && !!right && left.value === right.value && left.get === right.get && left.set === right.set &&
@@ -46,6 +53,43 @@ const inBackgroundScene = (receiver: unknown): boolean => {
     return !scenes.isForeground(target);
 };
 
+// 原扩展在 stepThreads 返回时就跟随，这时物理、动画和父子绑定还没更新。
+// 只调整已核对版本的两个安装点，跟随步长、缓动曲线、偏移和边界仍由原方法处理。
+const syncCameraFrames = (instance: CameraInstance, install: Install): Install => {
+    const camera = instance as FollowCamera;
+    const runtime = camera.runtime;
+    if (typeof runtime?._interpolateTargets !== 'function' || typeof runtime.stepFollowTargets !== 'function' ||
+        fnv(sourceOf(camera, ['hackSomeScratchFunctions', 'calculateAFC', 'cameraAutoFollow', 'getCamData',
+            'stopTween'])) !== 'd32e53e9') return install;
+
+    return (target, name, hook) => {
+        if (target === runtime && name === '_renderInterpolatedPositions') {
+            install(runtime, '_interpolateTargets', function (original, progress) {
+                camera.interpolateCamera(progress as number);
+                return (original as Original).call(this, progress);
+            });
+        } else if (target === runtime.sequencer && name === 'stepThreads') {
+            install(target, name, function (original, ...args) {
+                if (runtime.interpolationEnabled) {
+                    camera.lastData = camera.getCamData();
+                    camera.updateCamera();
+                }
+                const result = (original as Original).apply(this, args);
+                // 暂停时单击积木只执行线程，不进入后面的跟随阶段。
+                if (target.pausedClickOnly && camera.AFC.enabled) camera.calculateAFC();
+                return result;
+            });
+            install(runtime, 'stepFollowTargets', function (original, ...args) {
+                const result = (original as Original).apply(this, args);
+                if (camera.AFC.enabled) camera.calculateAFC();
+                return result;
+            });
+        } else {
+            install(target, name, hook);
+        }
+    };
+};
+
 /** Internal lifecycle helper; callers must first verify the known installer hash. */
 export const installOwnedCameraHooks = (ext: CameraInstance, ownerRuntime?: unknown): void => {
     type Marker = {target: Target; map: Target; original: PropertyDescriptor | undefined;
@@ -58,7 +102,7 @@ export const installOwnedCameraHooks = (ext: CameraInstance, ownerRuntime?: unkn
     let disposed = false;
     const originalDispose = ext.dispose;
 
-    ext.tryHackedFunction = (target: Target, name: string, hook: Hook): void => {
+    const install: Install = (target, name, hook) => {
         if (disposed) return;
         if (!target[MARK]) {
             const original = Object.getOwnPropertyDescriptor(target, MARK);
@@ -78,7 +122,7 @@ export const installOwnedCameraHooks = (ext: CameraInstance, ownerRuntime?: unkn
             // while making the disposed camera layer inert.
             const receiverRuntime = (this as {runtime?: unknown} | null)?.runtime;
             if (disposed || (ownerRuntime && receiverRuntime && receiverRuntime !== ownerRuntime) ||
-                inBackgroundScene(this)) {
+                (this !== ext && inBackgroundScene(this))) {
                 return typeof originalFunction === 'function' ? originalFunction.apply(this, args) : undefined;
             }
             return hook.call(this, originalFunction, ...args);
@@ -95,6 +139,7 @@ export const installOwnedCameraHooks = (ext: CameraInstance, ownerRuntime?: unkn
             map, markerOriginal, markerInstalled});
     };
 
+    ext.tryHackedFunction = syncCameraFrames(ext, install);
     ext.dispose = function (this: unknown, ...args: unknown[]): unknown {
         disposed = true;
         try {
@@ -125,7 +170,11 @@ const onInstance = (ext: CameraInstance, runtime?: {on?(event: string, listener:
     if (typeof own !== 'function' || fnv(Function.prototype.toString.call(own)) !== KNOWN) {
         return () => disposeKnownCameraConstruction(ext);
     }
-    try { installOwnedCameraHooks(ext, runtime); } catch (error) {
+    try {
+        installOwnedCameraHooks(ext, runtime);
+        installCameraMotion(ext);
+    } catch (error) {
+        if (typeof ext.dispose === 'function') ext.dispose.call(ext);
         disposeKnownCameraConstruction(ext);
         throw error;
     }
@@ -140,21 +189,32 @@ const onInstance = (ext: CameraInstance, runtime?: {on?(event: string, listener:
     return cleanup;
 };
 
-const sync = {sync: true};
+// 查询积木没有参数，直接调用实例方法，仍由相机处理鼠标坐标和默认值。
+const commands = ['changeX', 'changeY', 'setBoth', 'setDirection', 'setX', 'setY', 'changeZoom', 'setZoom',
+    'rotateCW', 'rotateCCW', 'moveSteps'];
+const queries = ['getX', 'getY', 'getZoom', 'getDirection', 'getCol', 'getMouseXInMap', 'getMouseYInMap'];
+const methods = [...commands, ...queries, 'getMouseCoords'];
+const verified = new WeakMap<Target, Target>();
 
 export default {
     id: 'GandiKamera',
     construct: constructKnownCamera,
     onInstance,
+    matches: (ext: Target) => {
+        verified.delete(ext);
+        if (fnv(sourceOf(ext, methods)) !== 'eef73076') return false;
+        verified.set(ext, Object.fromEntries(methods.map(name => [name, ext[name]])));
+        return true;
+    },
+    isCurrent: (ext: Target, name: string, block: {inputs: Target; fields: Target}) => {
+        const original = verified.get(ext);
+        if (!original || original[name] !== ext[name]) return false;
+        if (commands.includes(name)) return true;
+        return original.getMouseCoords === ext.getMouseCoords &&
+            !Object.keys(block.inputs).length && !Object.keys(block.fields).length;
+    },
     blocks: {
-        changeX: sync,
-        changeY: sync,
-        getMouseXInMap: sync,
-        getMouseYInMap: sync,
-        getX: sync,
-        getY: sync,
-        setBoth: sync,
-        setDirection: sync,
-        setX: sync
+        ...Object.fromEntries(commands.map(name => [name, {sync: true}])),
+        ...Object.fromEntries(queries.map(name => [name, {sync: true, js: `$$.${name}()`}]))
     }
 };

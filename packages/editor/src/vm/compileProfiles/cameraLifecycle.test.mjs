@@ -5,10 +5,12 @@ import {EventEmitter} from 'node:events';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 
-const helper = fileURLToPath(new URL('./cameraLifecycle.ts', import.meta.url));
-const {outputFiles} = await build({entryPoints: [helper], bundle: true, platform: 'node', format: 'esm', write: false,
+const {outputFiles} = await build({stdin: {
+    contents: "export * from './cameraLifecycle'; export {default as profile} from './GandiKamera';",
+    resolveDir: fileURLToPath(new URL('./', import.meta.url))
+}, bundle: true, platform: 'node', format: 'esm', write: false,
     logLevel: 'silent'});
-const {constructKnownCamera, disposeKnownCameraConstruction} = await import(
+const {constructKnownCamera, disposeKnownCameraConstruction, profile} = await import(
     `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 // This local fixture is the exact fetched source, never refetched during tests.
 const sourcePath = process.env.GANDI_CAMERA_SOURCE ?? '';
@@ -88,6 +90,108 @@ try {
             assert.equal(r.renderer.offscreenTouching, false);
             noCameraListeners(r);
         }
+    });
+
+    test('镜头插值、视野边界复用和卸载', () => {
+        const r = runtime();
+        r.stageWidth = 480;
+        r.stageHeight = 360;
+        r.ioDevices = {mouse: {_scratchX: 42, _scratchY: -13}};
+        r.renderer.canvas = {clientWidth: 640, clientHeight: 480};
+        const ext = profile.construct(Camera, r);
+        const cleanup = profile.onInstance(ext, r);
+        const original = Camera.prototype;
+        assert.ok(profile.matches(ext));
+        const empty = {inputs: {}, fields: {}};
+        assert.ok(profile.isCurrent(ext, 'getX', empty));
+        assert.equal(profile.isCurrent(ext, 'getX', {inputs: {extra: {}}, fields: {}}), false);
+        ext.getX = () => 5;
+        assert.equal(profile.isCurrent(ext, 'getX', empty), false);
+        delete ext.getX;
+        assert.notEqual(ext.getSpritesByFolder, original.getSpritesByFolder);
+        const names = ['背景', '敌人//飞鸟', '敌人//飞鸟', '敌人//水下//鱼', '敌人甲//鱼'];
+        r.targets = names.map((_, i) => ({getName: () => names[i]}));
+        assert.deepEqual(ext.getSpritesByFolder('敌人'), r.targets.slice(1, 4));
+        names[2] = '其他//飞鸟';
+        assert.deepEqual(ext.getSpritesByFolder('敌人'), [r.targets[1], r.targets[3]]);
+        assert.notEqual(ext.interpolateCamera, original.interpolateCamera);
+        assert.notEqual(ext.__getBoundsOf, original.__getBoundsOf);
+        const frame = interpolate => {
+            r.renderer._projection = null;
+            r.ioDevices.mouse._coordsWithCam = null;
+            interpolate.call(ext, 0.35);
+            return [r.renderer._projection, r.ioDevices.mouse._coordsWithCam];
+        };
+        ext.lastData = ext.getCamData();
+        for (const [x, y, direction, zoom] of [[0, 0, 90, 100], [10, 5, 179, 110], [100, 0, 90, 130],
+            [200, 40, 180, 99], [200, 40, -179, 60]]) {
+            Object.assign(ext, {cameraX: x, cameraY: y, cameraDirection: direction, cameraZoom: zoom});
+            const pose = ext.getCamData();
+            assert.deepEqual(frame(ext.interpolateCamera), frame(original.interpolateCamera));
+            assert.deepEqual(ext.getCamData(), pose);
+            ext.__getBoundsOf('view').top = Infinity;
+            assert.deepEqual(ext.__getBoundsOf('view'), original.__getBoundsOf.call(ext, 'view'));
+        }
+        r.stageWidth = 960;
+        assert.deepEqual(ext.__getBoundsOf('view'), original.__getBoundsOf.call(ext, 'view'));
+        assert.deepEqual(ext.__getBoundsOf('view', false), original.__getBoundsOf.call(ext, 'view', false));
+        assert.equal(ext.__getBoundsOf('map'), ext.mapBoundaries);
+        ext.scratchScreenToMap = () => [4, 5];
+        assert.equal(ext.__getBoundsOf('view').left, 4);
+        cleanup();
+        assert.equal(ext.getSpritesByFolder, original.getSpritesByFolder);
+        assert.equal(ext.interpolateCamera, original.interpolateCamera);
+        assert.equal(ext.__getBoundsOf, original.__getBoundsOf);
+        noCameraListeners(r);
+    });
+
+    test('镜头共用角色补帧进度，每步在角色绑定完成后跟随一次', () => {
+        const r = runtime();
+        const target = {x: 0};
+        const followed = [];
+        const progress = [];
+        const stepThreads = () => { target.x += 2; return 'done'; };
+        const stepFollowTargets = () => { target.x += 3; };
+        const interpolateTargets = fraction => progress.push(['target', fraction]);
+        Object.assign(r, {
+            sequencer: {stepThreads}, stepFollowTargets, interpolationEnabled: true,
+            _interpolateTargets: interpolateTargets,
+            _renderInterpolatedPositions() { this._interpolateTargets(0.375); }
+        });
+        const ext = profile.construct(Camera, r);
+        const cleanup = profile.onInstance(ext, r);
+        const unexpected = () => assert.fail('原钩子会单独采样时钟或提前跟随');
+        ext.tryHackedFunction(r, '_renderInterpolatedPositions', unexpected);
+        ext.tryHackedFunction(r.sequencer, 'stepThreads', unexpected);
+        ext.updateCamera = () => {};
+        ext.interpolateCamera = fraction => progress.push(['camera', fraction]);
+        ext.calculateAFC = () => followed.push(target.x);
+        ext.AFC.enabled = true;
+        const before = ext.getCamData();
+        assert.equal(r.sequencer.stepThreads(), 'done');
+        assert.deepEqual(ext.lastData, before);
+        assert.deepEqual(followed, []);
+        r.stepFollowTargets();
+        assert.deepEqual(followed, [5]);
+        r._renderInterpolatedPositions();
+        assert.deepEqual(progress, [['camera', 0.375], ['target', 0.375]]);
+
+        r.interpolationEnabled = false;
+        r.sequencer.stepThreads();
+        r.stepFollowTargets();
+        r.sequencer.pausedClickOnly = true;
+        r.sequencer.stepThreads();
+        assert.deepEqual(followed, [5, 10, 12]);
+        r.sequencer.pausedClickOnly = false;
+        ext.stopTween();
+        r.sequencer.stepThreads();
+        r.stepFollowTargets();
+        assert.deepEqual(followed, [5, 10, 12]);
+        cleanup();
+        assert.equal(r.sequencer.stepThreads, stepThreads);
+        assert.equal(r.stepFollowTargets, stepFollowTargets);
+        assert.equal(r._interpolateTargets, interpolateTargets);
+        noCameraListeners(r);
     });
 
     test('captured late timer and listeners are inert after disposal', () => {
