@@ -13,6 +13,7 @@
 //    （scratch-blocks 用桩，jsdom 给 document），走 vm.runtime._blockInfo 取 schema、解释和编译两种模式真的执行 DSL 编出的积木。
 //    不存在则这一部分跳过并打印 SKIP。
 import assert from 'node:assert/strict';
+import {checkNumericLoops} from './mdt-numeric-loops.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
@@ -1124,6 +1125,38 @@ if (!live) {
             }
             assert.equal(Object.keys(env.schema).filter(opcode => opcode.startsWith(P) && !opcode.includes('_menu_')).length, 87,
                 'the extension grew: check the new blocks (schema fixture, DSL sugar, compile profile)');
+            assert.ok(Object.hasOwn(env.extension, '_getPropOfObject'), 'the instance uses the guarded helper');
+            checks++;
+        } finally { env.vm.quit(); }
+    })();
+
+    await (async () => {
+        const env = await liveVm({profile: 'none'});
+        try {
+            const {extension: ext, vm: {runtime}} = env;
+            const install = profileModule.marketProfile.onInstance;
+            const original = ext._getPropOfObject;
+            const changed = Object.create(ext);
+            changed._getActualIdx = () => 0;
+            assert.equal(install(changed, runtime), undefined);
+            assert.equal(changed._getPropOfObject, original);
+            const list = [1, 2];
+            const keys = [0, 1, -1, 3, 4, '1', 'length', 'map', '__proto__', 'custom', null];
+            const probe = () => keys.map(key => [
+                ext._getPropOfObject(list, key, []),
+                ext.__getDeepestObjAndProp(list, [], key, 1, 1)
+            ]);
+            const expected = probe();
+            const cleanup = install(ext, runtime);
+            assert.notEqual(ext._getPropOfObject, original);
+            assert.deepEqual(probe(), expected);
+            const inherited = Object.create(new runtime.SafeObject(list));
+            assert.equal(ext.__getObjByNameOrObj(inherited), inherited);
+            const later = () => 42;
+            ext.__getObjByNameOrObj = later;
+            cleanup();
+            assert.equal(ext._getPropOfObject, original);
+            assert.equal(ext.__getObjByNameOrObj, later);
             checks++;
         } finally { env.vm.quit(); }
     })();
@@ -1170,6 +1203,12 @@ if (!live) {
         {name: 'for...of over a list, an object, a set',
             source: 'o = [10, 20, 30]; p = 0; q = ""; for (const [key, value] of Object.entries(o)) { p += value; q = `${q}${key},`; } r = 0; for (const value of o) { r += value; } s = ""; for (const [key, value] of Object.entries({a: 1, b: 2})) { s = `${s}${key}=${value};`; } t = 0; for (const value of new Set([1, 2, 3])) { t += value; }',
             expect: {p: 60, q: '1,2,3,', r: 60, s: 'a=1;b=2;', t: 6}},
+        {name: 'array access observes index settings at runtime and allows appending one item',
+            source: 'o = [10]; o[2] = 20; o[4] = 99; p = o[-1]; ads.negativeIndex(false); q = o[-1]; ads.indexStart(0); o[0] += 2; r = o[0]; s = JSON.stringify(o); ads.indexStart(1); ads.negativeIndex(true);',
+            expect: {p: 20, q: '', r: 12, s: '[12,20]'}},
+        {name: 'nested writes create objects when enabled and preserve the child reference',
+            source: 'o = {}; ads.autoCreate(true); o.a.b = 1; p = o.a; p.b += 2; q = o.a.b; ads.autoCreate(false);',
+            expect: {q: 3}},
         {name: 'nested loops and callbacks see their own parameters',
             source: 'o = [[1, 2], [3, 4]]; p = JSON.stringify(o.map((row) => row.map((cell) => cell * 2))); q = 0; for (const row of o) { for (const cell of row) { q += cell; } } r = JSON.stringify(o.map((row) => row.reduce((acc, cur, j) => acc + cur + j, 0)));',
             expect: {p: '[[2,4],[6,8]]', q: 10, r: '[6,10]'}},
@@ -1235,6 +1274,8 @@ when.flagclicked(() => { call["tally %n"](3); });`;
         assert.ok(await generators(lambda, 'full') > 0, 'lambda blocks yield: the procedure that uses one is a generator');
         checks++;
     })();
+    await checkNumericLoops(liveVm, ID);
+    checks++;
     console.log('  schema agrees with the live extension, compile profile checked');
     process.stdout.write = writes.out;
     process.stderr.write = writes.err;

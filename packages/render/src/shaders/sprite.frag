@@ -90,6 +90,9 @@ vec4 instanceSkin(ATLAS_P vec2 texcoord) {
 		t = clamp(t, vec2(0.5), size - 0.5);
 		uv = (v_instanceUV.xy + t) * u_atlasInvSize;
 	}
+	#ifdef ENABLE_singleTexture
+	return texture2D(u_skin, uv);
+	#else
 	float slot = v_instanceData.x;
 	if (slot < 0.5) return texture2D(u_skin, uv);
 	if (slot < 1.5) return texture2D(u_skin1, uv);
@@ -99,6 +102,7 @@ vec4 instanceSkin(ATLAS_P vec2 texcoord) {
 	if (slot < 5.5) return texture2D(u_skin5, uv);
 	if (slot < 6.5) return texture2D(u_skin6, uv);
 	return texture2D(u_skin7, uv);
+	#endif
 }
 #endif // ENABLE_instancing
 

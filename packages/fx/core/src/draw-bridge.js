@@ -62,11 +62,31 @@ export function getDrawBridge(renderer){
                 for(let i=begin;i<cursor;i++){
                     const id=drawables[i];if(opts.filter&&!opts.filter(id))continue;
                     if(!this._allDrawables[id]?.getVisible()&&!opts.ignoreVisibility)continue;
-                    try{entries.get(id)?.(projection,pass,options);}finally{scope.restore();this._regionId=null;}
+                    const draw=entries.get(id);
+                    try{
+                        // 同一绘制器可以合并相邻代理，不能跨过宿主的过滤回调或其他绘制器。
+                        if (typeof draw?.batch === 'function' && pass === 'color' && !opts.filter &&
+                            i + 1 < cursor && entries.get(drawables[i + 1])?.batch === draw.batch) {
+                            const run = [draw.entry];
+                            while (i + 1 < cursor) {
+                                const next = drawables[i + 1];
+                                const handler = entries.get(next);
+                                if (handler?.batch !== draw.batch) break;
+                                i++;
+                                if (opts.ignoreVisibility || this._allDrawables[next]?.getVisible()) run.push(handler.entry);
+                            }
+                            draw.batch(run, projection, options);
+                        } else {
+                            draw?.(projection, pass, options);
+                        }
+                    }finally{scope.restore();this._regionId=null;}
                 }
             },opts.fxGLState);
         }
     };
+    // 渲染器只有在两端都是原函数时，才可以直接合批没有登记代理的图章。
+    bridge.original=original;
+    bridge.wrapper=renderer._drawThese;
     // Empty wrappers remain inert, allowing later extensions' wrappers to keep
     // their chain when either FX module is replaced or uninstalled.
     Object.defineProperty(renderer,BRIDGE,{value:bridge});return addNativeDraw(bridge,renderer);

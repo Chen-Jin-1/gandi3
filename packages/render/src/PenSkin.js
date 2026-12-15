@@ -25,14 +25,9 @@ const DefaultPenAttributes = {
     diameter: 1
 };
 
-/**
- * Reused memory location for storing a premultiplied pen color.
- * @type {FloatArray}
- */
-const __premultipliedColor = [0, 0, 0, 0];
-
-const PEN_BUFFER_SIZE_LARGER = 65520;
-const PEN_BUFFER_SIZE_SMALLER = 32760;
+// 一个记录是预乘颜色、粗细和长度、起点和方向，共十个浮点数。旧 WebGL 每条线写六份。
+const LINE_FLOATS = 10;
+const LINE_CAPACITY = 16380;
 
 /**
  * 脏块占画布超过这个比例就不按块读了，整张读一次（一次大读比一次小读加拷贝便宜）。
@@ -116,26 +111,7 @@ class PenSkin extends Skin {
         this._originTexel = [0, 0];
         this._maxTextureSize = Math.min(renderer.gl.getParameter(renderer.gl.MAX_TEXTURE_SIZE) || 4096, 4096);
 
-        // tw: create the extra data structures needed to buffer pen
-        this._resetAttributeIndexes();
-        this.a_lineColor = new Float32Array(PEN_BUFFER_SIZE_LARGER);
-        this.a_lineThicknessAndLength = new Float32Array(PEN_BUFFER_SIZE_SMALLER);
-        this.a_penPoints = new Float32Array(PEN_BUFFER_SIZE_LARGER);
-        this.a_position = new Float32Array(PEN_BUFFER_SIZE_SMALLER);
-        for (let i = 0; i < this.a_position.length; i += 12) {
-            this.a_position[i + 0] = 1;
-            this.a_position[i + 1] = 0;
-            this.a_position[i + 2] = 0;
-            this.a_position[i + 3] = 0;
-            this.a_position[i + 4] = 1;
-            this.a_position[i + 5] = 1;
-            this.a_position[i + 6] = 1;
-            this.a_position[i + 7] = 1;
-            this.a_position[i + 8] = 0;
-            this.a_position[i + 9] = 0;
-            this.a_position[i + 10] = 0;
-            this.a_position[i + 11] = 1;
-        }
+        this._lineData = new Float32Array(LINE_CAPACITY * LINE_FLOATS);
         this._createGLObjects();
         /** @type {object} */
         this._drawTextureRegionId = {
@@ -165,48 +141,35 @@ class PenSkin extends Skin {
      * @private
      */
     _createGLObjects () {
-        /** @type {twgl.BufferInfo} */
-        this._lineBufferInfo = twgl.createBufferInfoFromArrays(this._renderer.gl, {
-            a_position: {
-                numComponents: 2,
-                data: this.a_position
-            },
-            a_lineColor: {
-                numComponents: 4,
-                drawType: this._renderer.gl.STREAM_DRAW,
-                data: this.a_lineColor
-            },
-            a_lineThicknessAndLength: {
-                numComponents: 2,
-                drawType: this._renderer.gl.STREAM_DRAW,
-                data: this.a_lineThicknessAndLength
-            },
-            a_penPoints: {
-                numComponents: 4,
-                drawType: this._renderer.gl.STREAM_DRAW,
-                data: this.a_penPoints
-            }
-        });
-
-        /*
-         * 一条线一个实例：颜色、粗细长度、端点每条线只写一份，6 个顶点共用（a_position 前 6 个顶点就是
-         * 那个四边形，原缓冲开头正好是它）。原来每条线把同样的 10 个数抄 6 遍。着色器一行不改，顶点着色器
-         * 拿到的每个属性值和原来逐字相同，画出来的像素也就相同。
-         * 没有实例化（WebGL 1 又没有 ANGLE_instanced_arrays）就照原来抄 6 遍。
-         */
         const gl = this._renderer.gl;
+        this._lineCount = 0;
         this._instancedLines = typeof gl.drawArraysInstanced === 'function' &&
             typeof gl.vertexAttribDivisor === 'function' && PenSkin.INSTANCED_LINES;
-        if (this._instancedLines) {
-            const attribs = this._lineBufferInfo.attribs;
-            attribs.a_lineColor.divisor = 1;
-            attribs.a_lineThicknessAndLength.divisor = 1;
-            attribs.a_penPoints.divisor = 1;
-        }
+        const quad = [1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1];
+        const positions = new Float32Array(this._instancedLines ? quad.length : LINE_CAPACITY * 2);
+        for (let i = 0; i < positions.length; i += quad.length) positions.set(quad, i);
+        this._lineBufferInfo = twgl.createBufferInfoFromArrays(gl, {
+            a_position: {numComponents: 2, data: positions}
+        });
+        // 三个属性共用一个交错缓冲，每批只传一次，只传实际写过的记录。
+        this._lineBuffer = gl.createBuffer();
+        const attrib = (numComponents, offset) => ({
+            buffer: this._lineBuffer,
+            numComponents,
+            type: gl.FLOAT,
+            stride: LINE_FLOATS * Float32Array.BYTES_PER_ELEMENT,
+            offset: offset * Float32Array.BYTES_PER_ELEMENT,
+            divisor: this._instancedLines ? 1 : 0
+        });
+        const attribs = this._lineBufferInfo.attribs;
+        attribs.a_lineColor = attrib(4, 0);
+        attribs.a_lineThicknessAndLength = attrib(2, 4);
+        attribs.a_penPoints = attrib(4, 6);
 
         const NO_EFFECTS = 0;
-        /** @type {twgl.ProgramInfo} */
         this._lineShader = this._renderer._shaderManager.getShader(ShaderManager.DRAW_MODE.line, NO_EFFECTS);
+        this._lineVao = gl.createVertexArray && this._lineShader ?
+            twgl.createVAOFromBufferInfo(gl, this._lineShader, this._lineBufferInfo) : null;
 
         // tw: draw region used to preserve texture when resizing
         this._drawTextureShader = this._renderer._shaderManager.getShader(ShaderManager.DRAW_MODE.default, NO_EFFECTS);
@@ -298,6 +261,11 @@ class PenSkin extends Skin {
      * Dispose of this object. Do not use it after calling this method.
      */
     dispose () {
+        this._finishDrawing();
+        const gl = this._renderer.gl;
+        if (this._lineVao) gl.deleteVertexArray(this._lineVao);
+        gl.deleteBuffer(this._lineBuffer);
+        gl.deleteBuffer(this._lineBufferInfo.attribs.a_position.buffer);
         this._renderer.removeListener(RenderConstants.Events.NativeSizeChanged, this.onNativeSizeChanged);
         if (this._renderer._penSkins) this._renderer._penSkins.delete(this);
         this._deleteCanvas(this._texture, this._framebuffer);
@@ -334,7 +302,15 @@ class PenSkin extends Skin {
      */
     // eslint-disable-next-line no-unused-vars
     getTexture (scale) {
+        this._finishDrawing();
         return this._texture;
+    }
+
+    // 扩展也可以直接取画笔纹理，不能等到下一次舞台绘制才提交。
+    _finishDrawing () {
+        const renderer = this._renderer;
+        if (renderer._regionId === this._lineOnBufferDrawRegionId ||
+            (renderer._stampBatch && renderer._stampBatch.pen === this)) renderer._doExitDrawRegion();
     }
 
     /**
@@ -485,17 +461,11 @@ class PenSkin extends Skin {
      * Prepare to draw lines in the _lineOnBufferDrawRegionId region.
      */
     _enterDrawLineOnBuffer () {
-        // tw: reset attributes when starting pen drawing
-        this._resetAttributeIndexes();
         const gl = this._renderer.gl;
-
         twgl.bindFramebufferInfo(gl, this._framebuffer);
-
-        gl.viewport(0, 0, this._size[0], this._size[1]);
-
         const currentShader = this._lineShader;
         gl.useProgram(currentShader.program);
-        twgl.setBuffersAndAttributes(gl, currentShader, this._lineBufferInfo);
+        if (!this._lineVao) twgl.setBuffersAndAttributes(gl, currentShader, this._lineBufferInfo);
 
         const uniforms = {
             u_skin: this._texture,
@@ -509,15 +479,15 @@ class PenSkin extends Skin {
      * Return to a base state from _lineOnBufferDrawRegionId.
      */
     _exitDrawLineOnBuffer () {
-        // tw: flush when exiting pen rendering
-        if (this.a_lineColorIndex) {
-            this._flushLines();
-        }
-
+        if (this._lineCount) this._flushLines();
         const gl = this._renderer.gl;
-        // 进画线区时 twgl 已经按 divisor = 1 设好了三个实例属性；一条线都没刷（或者刷之后又进来过）也要放回 0，
-        // 别的代码（fx 里有直接调 gl 的）默认 divisor 是 0。
-        if (this._instancedLines) this._resetLineDivisors(gl);
+        // 没有 VAO 时 divisor 留在默认顶点数组，退出画线区时要放回 0。
+        if (!this._lineVao && this._instancedLines) {
+            const setters = this._lineShader.attribSetters;
+            for (const name of ['a_lineColor', 'a_lineThicknessAndLength', 'a_penPoints']) {
+                if (setters[name]) gl.vertexAttribDivisor(setters[name].location, 0);
+            }
+        }
 
         twgl.bindFramebufferInfo(gl, null);
     }
@@ -617,19 +587,9 @@ class PenSkin extends Skin {
     _drawLineOnBuffer (penAttributes, x0, y0, x1, y1) {
         this._renderer.enterDrawRegion(this._lineOnBufferDrawRegionId);
 
-        // tw: flush if this line would overflow buffers
-        // For some reason, looking up the size of a_lineColor with .length is very slow in some browsers.
-        // We see measurable performance improvements by comparing to a constant instead.
-        if (this.a_lineColorIndex + 24 > PEN_BUFFER_SIZE_LARGER) {
-            this._flushLines();
-        }
-
-        // Premultiply pen color by pen transparency
+        const copies = this._instancedLines ? 1 : 6;
+        if (this._lineCount + copies > LINE_CAPACITY) this._flushLines();
         const penColor = penAttributes.color4f || DefaultPenAttributes.color4f;
-        __premultipliedColor[0] = penColor[0] * penColor[3];
-        __premultipliedColor[1] = penColor[1] * penColor[3];
-        __premultipliedColor[2] = penColor[2] * penColor[3];
-        __premultipliedColor[3] = penColor[3];
 
         // 转为相对当前画布中心的坐标，再乘以 renderQuality（#363）
         x0 = (x0 - this._originOffset[0]) * this.renderQuality;
@@ -661,145 +621,40 @@ class PenSkin extends Skin {
                 halfW + Math.max(x0, x1) + reach, halfH - Math.min(y0, y1) + reach
             );
         }
-        if (this._instancedLines) {
-            // 一条线一个实例，每样只写一份（缓冲能装的线是原来的 6 倍，满了才刷）
-            if (this.a_lineColorIndex + 4 > PEN_BUFFER_SIZE_LARGER) {
-                this._flushLines();
-            }
-            const c = this.a_lineColorIndex;
-            this.a_lineColor[c] = __premultipliedColor[0];
-            this.a_lineColor[c + 1] = __premultipliedColor[1];
-            this.a_lineColor[c + 2] = __premultipliedColor[2];
-            this.a_lineColor[c + 3] = __premultipliedColor[3];
-            this.a_lineColorIndex = c + 4;
-            const t = this.a_lineThicknessAndLengthIndex;
-            this.a_lineThicknessAndLength[t] = lineThickness;
-            this.a_lineThicknessAndLength[t + 1] = lineLength;
-            this.a_lineThicknessAndLengthIndex = t + 2;
-            const p = this.a_penPointsIndex;
-            this.a_penPoints[p] = x0;
-            this.a_penPoints[p + 1] = -y0;
-            this.a_penPoints[p + 2] = lineDiffX;
-            this.a_penPoints[p + 3] = -lineDiffY;
-            this.a_penPointsIndex = p + 4;
-            return;
+        const data = this._lineData;
+        const base = this._lineCount * LINE_FLOATS;
+        const alpha = penColor[3];
+        data[base] = penColor[0] * alpha;
+        data[base + 1] = penColor[1] * alpha;
+        data[base + 2] = penColor[2] * alpha;
+        data[base + 3] = alpha;
+        data[base + 4] = lineThickness;
+        data[base + 5] = lineLength;
+        data[base + 6] = x0;
+        data[base + 7] = -y0;
+        data[base + 8] = lineDiffX;
+        data[base + 9] = -lineDiffY;
+        for (let i = 1; i < copies; i++) {
+            data.copyWithin(base + (i * LINE_FLOATS), base, base + LINE_FLOATS);
         }
-        // tw: write pen draws to buffers where they will be flushed later
-        for (let i = 0; i < 6; i++) {
-            this.a_lineColor[this.a_lineColorIndex] = __premultipliedColor[0];
-            this.a_lineColorIndex++;
-            this.a_lineColor[this.a_lineColorIndex] = __premultipliedColor[1];
-            this.a_lineColorIndex++;
-            this.a_lineColor[this.a_lineColorIndex] = __premultipliedColor[2];
-            this.a_lineColorIndex++;
-            this.a_lineColor[this.a_lineColorIndex] = __premultipliedColor[3];
-            this.a_lineColorIndex++;
-
-            this.a_lineThicknessAndLength[this.a_lineThicknessAndLengthIndex] = lineThickness;
-            this.a_lineThicknessAndLengthIndex++;
-
-            this.a_lineThicknessAndLength[this.a_lineThicknessAndLengthIndex] = lineLength;
-            this.a_lineThicknessAndLengthIndex++;
-
-            this.a_penPoints[this.a_penPointsIndex] = x0;
-            this.a_penPointsIndex++;
-            this.a_penPoints[this.a_penPointsIndex] = -y0;
-            this.a_penPointsIndex++;
-            this.a_penPoints[this.a_penPointsIndex] = lineDiffX;
-            this.a_penPointsIndex++;
-            this.a_penPoints[this.a_penPointsIndex] = -lineDiffY;
-            this.a_penPointsIndex++;
-        }
+        this._lineCount += copies;
     }
 
-    /**
-     * 画线程序那三个实例属性的 divisor 放回 0。
-     * @param {WebGLRenderingContext} gl 上下文。
-     * @private
-     */
-    _resetLineDivisors (gl) {
-        const setters = this._lineShader && this._lineShader.attribSetters;
-        if (!setters) return;
-        for (const name of ['a_lineColor', 'a_lineThicknessAndLength', 'a_penPoints']) {
-            const setter = setters[name];
-            if (setter) gl.vertexAttribDivisor(setter.location, 0);
-        }
-    }
-
-    // tw: resets indexes in the pen drawing buffers
-    _resetAttributeIndexes () {
-        this.a_lineColorIndex = 0;
-        this.a_lineThicknessAndLengthIndex = 0;
-        this.a_penPointsIndex = 0;
-    }
-
-    // tw: flushes buffered pen lines to the GPU
     _flushLines () {
         const gl = this._renderer.gl;
-
-        const currentShader = this._lineShader;
-
-        if (this._instancedLines) {
-            // 只传用到的那一段：subarray 是同一块内存上的视图，不分配也不复制
-            const attribs = this._lineBufferInfo.attribs;
-            twgl.setAttribInfoBufferFromArray(gl, attribs.a_lineColor, this.a_lineColor.subarray(0, this.a_lineColorIndex), 0);
-            twgl.setAttribInfoBufferFromArray(gl, attribs.a_penPoints, this.a_penPoints.subarray(0, this.a_penPointsIndex), 0);
-            twgl.setAttribInfoBufferFromArray(gl, attribs.a_lineThicknessAndLength,
-                this.a_lineThicknessAndLength.subarray(0, this.a_lineThicknessAndLengthIndex), 0);
-            // 带 divisor 设属性（twgl 按 attribs[*].divisor 调 vertexAttribDivisor）
-            twgl.setBuffersAndAttributes(gl, currentShader, this._lineBufferInfo);
-            gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.a_lineThicknessAndLengthIndex / 2);
-            // divisor 是上下文状态、跟着属性槽走，不跟程序走：放回 0，免得后面别的绘制在同一槽上按实例前进
-            this._resetLineDivisors(gl);
-            this._resetAttributeIndexes();
-            return;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._lineBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, this._lineData.subarray(0, this._lineCount * LINE_FLOATS), gl.STREAM_DRAW);
+        if (this._lineVao) gl.bindVertexArray(this._lineVao);
+        try {
+            if (this._instancedLines) {
+                gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this._lineCount);
+            } else {
+                gl.drawArrays(gl.TRIANGLES, 0, this._lineCount);
+            }
+        } finally {
+            if (this._lineVao) gl.bindVertexArray(null);
         }
-
-        // If only a small amount of data needs to be uploaded, only upload part of the data.
-        // todo: need to see if this helps and fine tune this number
-        if (this.a_lineColorIndex < 1000) {
-            twgl.setAttribInfoBufferFromArray(
-                gl,
-                this._lineBufferInfo.attribs.a_lineColor,
-                new Float32Array(this.a_lineColor.buffer, 0, this.a_lineColorIndex),
-                0
-            );
-            twgl.setAttribInfoBufferFromArray(
-                gl,
-                this._lineBufferInfo.attribs.a_penPoints,
-                new Float32Array(this.a_penPoints.buffer, 0, this.a_penPointsIndex),
-                0
-            );
-            twgl.setAttribInfoBufferFromArray(
-                gl,
-                this._lineBufferInfo.attribs.a_lineThicknessAndLength,
-                new Float32Array(this.a_lineThicknessAndLength.buffer, 0, this.a_lineThicknessAndLengthIndex),
-                0
-            );
-        } else {
-            twgl.setAttribInfoBufferFromArray(
-                gl,
-                this._lineBufferInfo.attribs.a_lineColor,
-                this.a_lineColor
-            );
-            twgl.setAttribInfoBufferFromArray(
-                gl,
-                this._lineBufferInfo.attribs.a_penPoints,
-                this.a_penPoints
-            );
-            twgl.setAttribInfoBufferFromArray(
-                gl,
-                this._lineBufferInfo.attribs.a_lineThicknessAndLength,
-                this.a_lineThicknessAndLength
-            );
-        }
-        // todo: if we skip twgl and do all this buffer stuff ourselves, we can skip some unneeded gl calls
-        twgl.setBuffersAndAttributes(gl, currentShader, this._lineBufferInfo);
-
-        twgl.drawBufferInfo(gl, this._lineBufferInfo, gl.TRIANGLES, this.a_lineThicknessAndLengthIndex / 2);
-
-        this._resetAttributeIndexes();
-        // 脏块在 _drawLineOnBuffer 记线的时候已经记了
+        this._lineCount = 0;
     }
 
     /**
@@ -827,6 +682,7 @@ class PenSkin extends Skin {
      * @private
      */
     _setCanvasSize (canvasSize, preserve = true, old = null) {
+        this._penProjection = null;
         const width = canvasSize[0];
         const height = canvasSize[1];
 
@@ -835,8 +691,8 @@ class PenSkin extends Skin {
             return;
         }
 
-        // 还缓冲着的线段属于旧画布（坐标也是按旧的中心算的），先刷进去再换。上下文刚回来时没有旧画布，不刷
-        if (this._size) this._renderer._doExitDrawRegion();
+        // 建新画布也会切换帧缓冲，先把旧画布或其他画笔层的线条和图章交完。
+        this._renderer._doExitDrawRegion();
 
         const oldSize = this._size;
         this._size = canvasSize;

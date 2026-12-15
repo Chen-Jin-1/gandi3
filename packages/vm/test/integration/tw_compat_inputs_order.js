@@ -61,7 +61,20 @@ const buildBlocks = warp => {
         // Constants mixed in, one reporter.
         ['r2', 'inputorder_rec', {Z: str('zz'), A: mark('ma2', 'a2'), M: str('mm')}, {}],
         // A field named like an input: the input must still run.
-        ['r3', 'inputorder_recx', {X: mark('mx', 'hidden')}, {X: ['fromfield', null]}]
+        ['r3', 'inputorder_recx', {X: mark('mx', 'hidden')}, {X: ['fromfield', null]}],
+        // Same opcode and arity as r2, with a different input order.
+        ['r4', 'inputorder_rec', {M: mark('mm4', 'm4'), Z: str('z4'), A: mark('ma4', 'a4')}, {}],
+        // Same layout, different field values, then a different field name.
+        ['r5', 'inputorder_rec', {A: str('a5')}, {M: ['m5', null]}],
+        ['r6', 'inputorder_rec', {A: str('a6')}, {M: ['m6', null]}],
+        ['r7', 'inputorder_rec', {A: str('a7')}, {Z: ['z7', null]}],
+        ['r8', 'inputorder_recx', {X: mark('mx8', 'hidden8'), Y: mark('my8', 'visible8')}, {X: ['field8', null]}],
+        // 超长变参布局走对象调用，字段和有副作用的输入仍按同一规则传入。
+        ['r9', 'inputorder_rec', {
+            Z: mark('mz9', 'z9'),
+            ...Object.fromEntries(Array.from({length: 30}, (_, i) => [`K${i}`, str(i)])),
+            A: mark('ma9', 'a9')
+        }, {M: ['m9', null]}]
     ];
     for (let i = 0; i < sequence.length; i++) {
         const [id, opcode, inputs, fields] = sequence[i];
@@ -128,7 +141,12 @@ const run = async (compilerEnabled, warp) => {
 const EXPECTED = [
     'mark z', 'mark a', 'mark m', 'rec A=a M=m Z=z',
     'mark a2', 'rec A=a2 M=mm Z=zz',
-    'mark hidden', 'recx'
+    'mark hidden', 'recx',
+    'mark m4', 'mark a4', 'rec A=a4 M=m4 Z=z4',
+    'rec A=a5 M=m5', 'rec A=a6 M=m6', 'rec A=a7 Z=z7',
+    'mark hidden8', 'mark visible8', 'recx',
+    'mark z9', 'mark a9', `rec A=a9 ${Array.from({length: 30}, (_, i) => `K${i}`).sort()
+        .map(k => `${k}=${k.slice(1)}`).join(' ')} M=m9 Z=z9`
 ];
 
 for (const warp of [true, false]) {

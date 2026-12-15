@@ -32,9 +32,16 @@ class CompatibilityLayerBlockUtility extends BlockUtility {
         throw new Error('getParam is not supported by this BlockUtility');
     }
 
-    init (thread, fakeBlockId, stackFrame) {
+    init (thread, fakeBlockId, stackFrame, sequencer = thread.target.runtime.sequencer) {
+        // 连续调用通常只有积木 id 在变。共享的工具可能被嵌套线程借走，
+        // 上一块也可能创建了栈帧或开了分支，所以按实际状态判断，不能只比较线程。
+        if (this.thread === thread && this.sequencer === sequencer &&
+            this._startedBranch === null && thread.compatibilityStackFrame === stackFrame) {
+            if (thread.stack[0] !== fakeBlockId) thread.stack[0] = fakeBlockId;
+            return;
+        }
         this.thread = thread;
-        this.sequencer = thread.target.runtime.sequencer;
+        this.sequencer = sequencer;
         this._startedBranch = null;
         thread.stack[0] = fakeBlockId;
         thread.compatibilityStackFrame = stackFrame;

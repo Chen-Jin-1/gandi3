@@ -13,6 +13,7 @@
 //    存在就装进真实的 scratch-vm（QUESTION 监听器 / runtime.scratchBlocks 桩一下，和线上宿主给的东西一样），
 //    走 vm.runtime._blockInfo 取 schema，并真的执行 DSL 编出的积木。不存在则这一部分跳过并打印 SKIP。
 import assert from 'node:assert/strict';
+import {checkNumericLoops} from './mdt-numeric-loops.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
@@ -921,6 +922,20 @@ if (!live) {
             }
             // 积木清单：和线上包 / 集市版共有的 57 块（扩展有新积木时这里会提醒）
             assert.equal(Object.keys(env.schema).filter(opcode => opcode.startsWith('moreDataTypes_') && !opcode.includes('_menu_')).length, 57);
+            const {extension, vm: {runtime}} = env;
+            assert.equal(profileModule.default.fastGuard(extension, runtime), true);
+            const changed = Object.create(extension);
+            changed.__setDataByOption = () => {};
+            assert.equal(profileModule.default.fastGuard(changed, runtime), false);
+
+            const read = runtime.getOpcodeFunction('moreDataTypes_getPropOfObject');
+            const child = {x: 1};
+            let reads = 0;
+            const wrapped = new runtime.SafeObject({get child() { reads++; return child; }});
+            const args = {NAME_OR_OBJ: wrapped, PROP: 'child'};
+            assert.equal(read(args, {}).value, child);
+            assert.equal(read({...args, DYNAMIC_ARGS1: 'x'}, {}), 1);
+            assert.equal(reads, 2, 'wrapping and nested access each evaluate the getter once');
             checks++;
         } finally { env.vm.quit(); }
     })();
@@ -1011,6 +1026,9 @@ if (!live) {
         {name: 'allowInputJSON: a JSON text is read as an object until you turn it off',
             source: 'n = "{\\"a\\": 1}"; p = n.a; ads.allowJSON(false); q = n.a; ads.allowJSON(true);',
             expect: {p: '1', q: ''}},
+        {name: 'array writes respect append, range, negative indices and object references',
+            source: 'o = [1]; o[2] = {a: 2}; p = o[-1]; p.a += 3; o[4] = 99; o[0] = 42; q = o[2].a; r = JSON.stringify(o); s = o["push"];',
+            expect: {q: 5, r: '[1,{"a":5}]', s: ''}},
         {name: 'indexStart 0 turns lists 0-based; set it back afterwards',
             source: 'o = [10, 20, 30]; ads.indexStart(0); p = o[0]; q = o[2]; r = o[3]; ads.indexStart(1); s = o[1];',
             expect: {p: '10', q: '30', r: '', s: '10'}},
@@ -1126,6 +1144,8 @@ when.flagclicked(() => { o = {items: []}; call["tally %n"](3); call["tally %n"](
         assert.ok(old > 0 && none > 0, `without the declarations the scripts stay generators (old ${old}, none ${none})`);
         checks++;
     })();
+    await checkNumericLoops(liveVm, 'moreDataTypes');
+    checks++;
     console.log('  save / reload, stored values, compile profile checked');
 }
 

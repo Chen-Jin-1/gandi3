@@ -15,6 +15,7 @@ class TestExtension {
     constructor (runtime) {
         this.log = [];
         this.calls = {};
+        this.addCalls = [];
         this.lazyframeExecutions = 0;
         runtime.ext_fastpath = this;
     }
@@ -44,7 +45,8 @@ class TestExtension {
     _count (name) {
         this.calls[name] = (this.calls[name] || 0) + 1;
     }
-    sadd (args) {
+    sadd (args, util) {
+        this.addCalls.push({id: util.thread.peekStack(), args});
         this._count('sadd');
         return Cast.toNumber(args.A) + Cast.toNumber(args.B);
     }
@@ -180,6 +182,13 @@ const buildBlocks = warp => {
 
 const fixture = fs.readFileSync(path.join(__dirname, '../fixtures/default.sb3'));
 
+const stepUntilDone = async runtime => {
+    for (let i = 0; i < 200 && runtime.threads.length; i++) {
+        runtime._step();
+        await new Promise(resolve => setImmediate(resolve));
+    }
+};
+
 for (const compilerEnabled of [false, true]) {
     for (const warp of [true, false]) {
         const name = `${compilerEnabled ? 'compiled' : 'interpreted'}, ${warp ? 'warp' : 'non-warp'}`;
@@ -209,16 +218,33 @@ for (const compilerEnabled of [false, true]) {
             vm.greenFlag();
             t.equal(vm.runtime.threads.length, 1, 'one thread started');
             t.equal(vm.runtime.threads[0].isCompiled, compilerEnabled, 'thread compiled as requested');
-            let steps = 0;
-            while (vm.runtime.threads.length > 0 && steps < 200) {
-                vm.runtime._step();
-                steps++;
-                // let promise handlers run between ticks
-                await new Promise(resolve => setImmediate(resolve));
-            }
-            t.ok(steps < 200, 'script finished');
+            await stepUntilDone(vm.runtime);
+            t.equal(vm.runtime.threads.length, 0, 'script finished');
             t.same(extension.log, EXPECTED_LOG, 'log');
             t.same(extension.calls, EXPECTED_CALLS, 'call counts');
+            if (compilerEnabled) {
+                t.same(extension.addCalls.map(call => call.id), ['sa2', 'sa1', 'mx2'], 'nested reporters see their own id');
+                t.equal(new Set(extension.addCalls.map(call => call.args)).size, 3, 'each call gets its own inputs');
+
+                // 同一方法在已编译的嵌套调用之间换成异步实现。外层只应收到恢复后的值。
+                const seen = [];
+                extension.sadd = function (args, util) {
+                    const id = util.thread.peekStack();
+                    seen.push(id);
+                    if (id === 'sa2') {
+                        this.sadd = function (outer, context) {
+                            seen.push(context.thread.peekStack());
+                            return Promise.resolve(Number(outer.A) + Number(outer.B));
+                        };
+                    }
+                    return 20;
+                };
+                vm.greenFlag();
+                await stepUntilDone(vm.runtime);
+                t.same(seen, ['sa2', 'sa1', 'mx2'], 'replacement executes once per call');
+                t.equal(target.variables.var_v.value, 23, 'outer reporter resumes with the replacement result');
+                t.equal(vm.runtime.threads.length, 0, 'reused script finishes after suspension');
+            }
             t.end();
         });
     }

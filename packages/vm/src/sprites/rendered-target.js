@@ -877,7 +877,8 @@ class RenderedTarget extends Target {
      */
     _prefetchNextCostumes () {
         const renderer = this.renderer;
-        if (!renderer || typeof renderer.prefetchSkin !== 'function' || this._sceneView !== null) return;
+        if (!renderer || renderer.hasSkinsToPrefetch === false ||
+            typeof renderer.prefetchSkin !== 'function' || this._sceneView !== null) return;
         const costumes = this.sprite.costumes;
         const count = costumes.length;
         if (count < 2) return;

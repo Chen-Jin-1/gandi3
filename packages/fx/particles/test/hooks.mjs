@@ -7,7 +7,8 @@ const packages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 export async function resolve(specifier, context, next) {
     const m = /^@gandi-engine\/([^/]+)\/(.*)$/.exec(specifier);
     if (m) {
-        return next(pathToFileURL(path.join(packages, m[1], m[2])).href, context);
+        const directory = m[1] === 'fx-core' ? 'core' : m[1];
+        return next(pathToFileURL(path.join(packages, directory, m[2])).href, context);
     }
     return next(specifier, context);
 }

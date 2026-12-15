@@ -89,7 +89,7 @@ class ShaderManager {
      * _buildShader on purpose; see there.
      * @param {ShaderManager.DRAW_MODE} drawMode Draw normally, silhouette, etc.
      * @param {int} effectBits Bitmask representing the enabled effects.
-     * @param {string} variant `'instanced'`, `'instancedOpaque'` or `'tiled'`.
+     * @param {string} variant `'instanced'`, `'instancedSingle'`, `'instancedOpaque'` or `'tiled'`.
      * @returns {?ProgramInfo} The new shader's program info, or null if it could not be built.
      * @private
      */
@@ -110,7 +110,10 @@ class ShaderManager {
         const defines = [
             `#define DRAW_MODE_${drawMode}`
         ];
-        if (variant === 'instanced') {
+        if (variant === 'instancedSingle') {
+            defines.push('#define ENABLE_instancing');
+            defines.push('#define ENABLE_singleTexture');
+        } else if (variant === 'instanced') {
             defines.push('#define ENABLE_instancing');
         } else if (variant === 'instancedOpaque') {
             defines.push('#define ENABLE_instancing');

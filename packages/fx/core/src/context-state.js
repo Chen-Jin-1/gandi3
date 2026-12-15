@@ -40,6 +40,10 @@ export function getContextState(renderer){
     const installGuard=(method,field)=>{
         if(state[field]||typeof renderer[method]!=='function'||!writable(renderer,method))return;
         const original=renderer[method];renderer[method]=function(...args){if(state.blocked)return;return original.apply(this,args);};state[field]=true;
+        if(method==='_drawThese'){
+            state.samplingOriginal=original;
+            state.samplingWrapper=renderer[method];
+        }
     };
     const call=(owner,method)=>{try{owner[method]?.(state);}catch(error){state.reason=String(error?.message||error).slice(0,500);return false;}return true;};
     const publish=()=>{

@@ -22,6 +22,23 @@ import {withRegionUnit} from './regions.js';
 
 /** 实例数据缓冲比需要的大这么多倍、又超过这么多个 float，就收缩回去。 */
 const SHRINK_RATIO=4,SHRINK_FLOATS=65536;
+// 合并小发射器的暂存上限 256 KiB。单个大层继续用自己的缓冲。
+const BATCH_LIMIT = 4096;
+const INSTANCE_FLOATS = 16;
+
+const appendView = (batch, view) => {
+    // 镜头和发射器都静止时复用上一批上传的数据。前一层粒子数变化会移动后面的起点。
+    const index = batch.parts++;
+    if (batch.serials[index] !== view.serial || batch.offsets[index] !== batch.count) {
+        batch.data.set(view.data.subarray(0, view.count * INSTANCE_FLOATS), batch.count * INSTANCE_FLOATS);
+        batch.serials[index] = view.serial;
+        batch.offsets[index] = batch.count;
+        batch.uploadKey++;
+    }
+    batch.count += view.count;
+    batch.fill += view.fill;
+    batch.culled += view.culled;
+};
 
 export const VERTEX=`#version 300 es
 precision highp float;
@@ -278,13 +295,19 @@ export class ParticleRenderer {
             const r=this.renderer,group=r._layerGroups?.sprite;if(!group||!r.layerManager?.shaderSeparators)return;
             const sep=r.layerManager.shaderSeparators[0];sep[2]=layoutParticles(list,[...this.entries.values()],this.runtime.targets||[],group.drawListOffset,r._endIndexForKnownLayerGroup(group),sep[2]);
         });
+        this.viewSerial = 0;
+        this.drawRun=this.drawRun.bind(this);
         this._overlay=this.bridge.after(()=>{
-            for(const entry of this.entries.values())if(entry.simulation.config.order.mode==='overlay'){
-                this.renderer._doExitDrawRegion?.();this.draw(entry,this.renderer._projection,'color',{fxOverlay:true});this.renderer._regionId=null;
-            }
+            const overlays=[];
+            for(const entry of this.entries.values())if(entry.simulation.config.order.mode==='overlay')overlays.push(entry);
+            if(!overlays.length)return;
+            this.renderer._doExitDrawRegion?.();
+            this.drawRun(overlays,this.renderer._projection,{fxOverlay:true});
+            this.renderer._regionId=null;
         });
         this._after=this.bridge.after(()=>this.timer.endFrame(),100);
         this._lost=()=>{this.lost=true;this.timer.contextLost();
+            this.batchView=null;
             // 刚用上的外观着色器可能就是元凶：在本机隔离，下次先不启用（编辑器里可以解除）
             const now=performance.now();for(const [code,first]of this.lookRecent||[])if(now-first<3000)quarantineShader(code);
             this.lookCache=null;this.lookUniformCache=null;this.sceneCopy=null;};this._restored=()=>{
@@ -365,7 +388,10 @@ export class ParticleRenderer {
         const entry={simulation,drawableID,revision:-1,data:new Float32Array(0),count:0,views:[]};
         entry.skinId=this.renderer.createBitmapSkin(new ImageData(1,1),1);
         this.renderer.updateDrawableSkinId(drawableID,entry.skinId);
-        entry.unregister=this.interceptSupported?this.bridge.register(drawableID,(projection,pass,opts)=>this.draw(entry,projection,pass,opts)):()=>{};
+        const draw=(projection,pass,opts)=>this.draw(entry,projection,pass,opts);
+        draw.batch=this.drawRun;
+        draw.entry=entry;
+        entry.unregister=this.interceptSupported?this.bridge.register(drawableID,draw):()=>{};
         this.entries.set(simulation.config.id,entry);simulation.drawableID=drawableID;
         this.configureResources(entry);
         return entry;
@@ -456,6 +482,7 @@ export class ParticleRenderer {
         if(culling&&(view.storage.length<floats||view.storage.length>SHRINK_FLOATS&&view.storage.length>floats*SHRINK_RATIO))view.storage=new Float32Array(Math.max(floats,1200));
         view.data=culling?view.storage:e.data;
         Object.assign(view,selectVisible(e.data,e.count,projection,expand,view.data,{culling}),{key});
+        view.serial = ++this.viewSerial;
         view.uploadKey=view.count===e.count?e.revision:key;return view;
     }
     regionFor(e){return e.simulation.config.region?.render?(this.registry.getCapability('particles')?.regions.forSource(e.simulation)||{ready:false}):null;}
@@ -465,13 +492,67 @@ export class ParticleRenderer {
      */
     prepareFallback(){}
     withFallbackNormal(e,callback){return callback();}
-    draw(e,projection,pass,opts={}){
+    // 只合并同一投影、混合方式和材质的普通图元。发光要紧跟本层画第二遍，不能越过后面的粒子。
+    drawRun(entries, projection, opts) {
+        if (this.lost || this.graphics?.state?.blocked || this.error || (this.shouldRender && !this.shouldRender())) return;
+        let first = null;
+        let view = null;
+        const flush = () => {
+            if (!first) return;
+            if (view === this.batchView) view.serials.length = view.parts;
+            this.draw(first, projection, 'color', opts, view);
+            first = null;
+            view = null;
+        };
+        for (const entry of entries) {
+            const sim = entry.simulation;
+            const config = sim.config;
+            const appearance = config.appearance;
+            if (sim.hidden || sim.prewarming || (config.order.mode === 'overlay' && !opts.fxOverlay)) continue;
+            if (entry.image || entry.normal || appearance.videoTargetId || appearance.videoTargetName ||
+                config.region?.render || config.lighting.glow || lookCodeOf(appearance) || usesScreenCoordinates(sim)) {
+                flush();
+                this.draw(entry, projection, 'color', opts);
+                continue;
+            }
+            this.prepare(entry);
+            if (!entry.count) continue;
+            const next = this.visibleView(entry, projection, 1);
+            if (first) {
+                const previous = first.simulation.config;
+                if (previous.appearance.primitive !== appearance.primitive ||
+                    previous.appearance.blend !== appearance.blend ||
+                    previous.lighting.receive !== config.lighting.receive || view.count + next.count > BATCH_LIMIT) {
+                    flush();
+                }
+            }
+            if (!first) {
+                first = entry;
+                view = next;
+                continue;
+            }
+            // 直到第二层确实能合并才拷贝。单层仍复用自己的 GPU 缓冲。
+            const batch = this.batchView ||= {
+                data: new Float32Array(BATCH_LIMIT * INSTANCE_FLOATS),
+                serials: [], offsets: [], uploadKey: 0
+            };
+            if (view !== batch) {
+                batch.count = batch.fill = batch.culled = batch.parts = 0;
+                appendView(batch, view);
+                view = batch;
+            }
+            appendView(batch, next);
+        }
+        flush();
+    }
+    draw(e,projection,pass,opts={},preparedView=null){
         if(this.lost||this.graphics?.state?.blocked||this.error||this.shouldRender&&!this.shouldRender())return;
         const s=e.simulation,c=s.config;if(s.hidden||s.prewarming)return;
         if(c.order.mode==='overlay'&&!opts.fxOverlay)return;
         if(pass==='emission'&&!c.lighting.glow)return;
         const passId={color:0,emissionSource:0,receiver:1,coverage:1,emission:2,normal:3}[pass];if(passId===undefined)return;
-        this.prepare(e);if(!e.count)return;
+        if(!preparedView)this.prepare(e);
+        if(!e.count)return;
         const gl=this.gl,r=this.renderer;
         /*
          * 光照那一趟（options.lighting）：勾了「被场景光照亮」的用受光版本的程序；
@@ -497,7 +578,7 @@ export class ParticleRenderer {
         const program=lookProgram||litProgram||this.program,u=lookProgram?lookU:litProgram?this.litUniforms:this.uniforms;
         projection=this.projectionFor(e,projection);if(!projection)return;
         const selfGlow=pass==='color'&&c.lighting.glow>0&&!pipeline&&!lookProgram&&(!this.registry.getCapability('lighting')?.state.enabled||usesScreenCoordinates(e.simulation)&&this.registry.getCapability('lighting')?.fxScreenSurfacesVersion!==1||c.order.mode==='overlay'||e.shaded===false);
-        const view=this.visibleView(e,projection,selfGlow?2.4:1);
+        const view=preparedView||this.visibleView(e,projection,selfGlow?2.4:1);
         /*
          * 填充量：view 是按放大后的尺寸（光晕 2.4 倍）剔除和统计的。实际画了两遍：原尺寸一遍
          * （放大面积的 1/5.76），光晕一遍（放大面积本身）。以前记成放大面积 × 2，高估约 1.7 倍，
@@ -561,10 +642,15 @@ export class ParticleRenderer {
         };return region?withRegionUnit(gl,render):render();},opts.fxGLState);}catch(error){if(this.lost||gl.isContextLost())return;this.disable(`GPU 绘制失败：${error.message}`);}
     }
     inspect(){return {available:Boolean(this.bridge)&&!this.graphics?.state?.blocked,backend:this.backend,fallbackReason:this.fallbackReason,capabilities:{additive:this.backend==='gpu',opticalSurfaces:Boolean(this.interceptSupported),ordering:this.bridge?.layoutSupported!==false},interceptSupported:this.interceptSupported,error:this.error,drawCalls:this.drawCalls,uploads:this.uploads,batches:this.entries.size,frame:{...this.frameStats},gpu:this.timer?.inspect(),contextLost:this.lost,graphics:this.graphics?.state?.inspect(),resources:this.images?.inspect(),
-        bufferBytes:[...this.entries.values()].reduce((n,e)=>n+e.views.reduce((m,v)=>m+v.capacity,0),0),
+        bufferBytes:[...this.entries.values()].reduce((n,e)=>n+e.views.reduce((m,v)=>m+v.capacity,0),this.batchView?.capacity||0),
         resourceErrors:[...this.entries.values()].filter(e=>e.resourceError).map(e=>({id:e.simulation.config.id,error:e.resourceError})),
         shaderErrors:[...this.entries.values()].filter(e=>e.shaderError).map(e=>({id:e.simulation.config.id,error:e.shaderError}))};}
     dispose(){
+        if(this.batchView&&!this.lost){
+            if(this.batchView.vao)this.gl.deleteVertexArray(this.batchView.vao);
+            if(this.batchView.buffer)this.gl.deleteBuffer(this.batchView.buffer);
+        }
+        this.batchView=null;
         this.sceneCopy?.dispose();this.sceneCopy=null;
         this._before?.();this._layout?.();this._overlay?.();this._after?.();this.timer?.dispose();for(const id of [...this.entries.keys()])this.remove(id);
         this.graphics?.release();this.graphics=null;

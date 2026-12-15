@@ -753,6 +753,7 @@ class LightingPipeline {
         sunDir[2] = 0;
         const meta = this._lightMeta;
         meta.length = 0;
+        const hasOccluders = !this._shadows.empty;
         const sunShadow = this._sunShadow;
         sunShadow.on = false;
         for (const light of this._eachLight()) {
@@ -801,18 +802,23 @@ class LightingPipeline {
                 data[o + 2] = radius;
                 data[o + 3] = lift;
                 const spot = light.type === 'spot';
-                const facing = direction(finite(light.direction, 90));
-                const outer = clamp(finite(light.angle, 60), 1, 179) / 2;
-                const inner = Math.max(0, outer - clamp(finite(light.softness, 8), 0, outer));
-                data[o + 8] = facing[0];
-                data[o + 9] = facing[1];
-                data[o + 10] = Math.cos(outer * Math.PI / 180);
-                data[o + 11] = Math.cos(inner * Math.PI / 180) + 1e-4;
+                // 普通点光源的片元程序不读光锥参数。自定义着色器可以读，仍按聚光灯的规则填写。
+                if (spot || light.shader) {
+                    const facing = direction(finite(light.direction, 90));
+                    const outer = clamp(finite(light.angle, 60), 1, 179) / 2;
+                    const inner = Math.max(0, outer - clamp(finite(light.softness, 8), 0, outer));
+                    data[o + 8] = facing[0];
+                    data[o + 9] = facing[1];
+                    data[o + 10] = Math.cos(outer * Math.PI / 180);
+                    data[o + 11] = Math.cos(inner * Math.PI / 180) + 1e-4;
+                }
                 data[o + 12] = spot ? 1 : 0;
                 data[o + 13] = clamp(finite(light.halo, 0), 0, 8);
                 data[o + 14] = sx - cx;
                 data[o + 15] = sy - cy;
-                meta.push({
+                // 普通灯已经在实例缓冲中，只给可能单独画遮罩的灯留计算数据。
+                if (light.shader || (light.shadows !== false && hasOccluders)) meta.push({
+                    index: count,
                     sx,
                     sy,
                     shadows: light.shadows !== false,
@@ -867,17 +873,16 @@ class LightingPipeline {
 
         // Which lights have something to cast a shadow, and which edges each of them needs.
         const shadows = this._shadows;
-        const plain = [];
         const masked = [];
         let sunSlice = null;
         if (!shadows.empty) {
             shadows.prepare(projection, lw, lh, this._unit, this._scene.view);
         }
-        for (let i = 0; i < count; i++) {
-            const m = this._lightMeta[i];
+        for (const m of this._lightMeta) {
+            if (masked.length >= MAX_SHADOWED_LIGHTS) break;
             let slice = null;
             let objects = null;
-            if (m.shadows && !shadows.empty && masked.length < MAX_SHADOWED_LIGHTS) {
+            if (m.shadows && !shadows.empty) {
                 const out = shadows.outOfWalls(m.cx, m.cy, m.owner, m.radius * 0.5);
                 m.shadowX = out ? out[0] : m.cx;
                 m.shadowY = out ? out[1] : m.cy;
@@ -885,10 +890,9 @@ class LightingPipeline {
                 objects = shadows.collectObjectsForPoint(m.cx, m.cy, m.radius, m.height, m.source, m.owner);
             }
             // A light with its own shader needs a draw of its own; the masked path is one draw per light.
-            if (slice || objects || (m.shader && masked.length < MAX_SHADOWED_LIGHTS && this._customLight(m.shader))) {
-                masked.push({index: i, slice, objects, m});
+            if (slice || objects || (m.shader && this._customLight(m.shader))) {
+                masked.push({index: m.index, slice, objects, m});
             }
-            else plain.push(i);
         }
         const sunOn = this._sunShadow.on && !shadows.empty;
         if (sunOn) {
@@ -904,16 +908,22 @@ class LightingPipeline {
         this.stats.shadowed = masked.length;
         this.stats.edges = shadows.stats.edges;
 
-        // Instance data in draw order: the plain lights, then the masked ones.
-        const order = this._drawData || (this._drawData = new Float32Array(this._lightData.length));
-        let at = 0;
-        for (const i of plain) {
-            order.set(this._lightData.subarray(i * FLOATS_PER_LIGHT, (i + 1) * FLOATS_PER_LIGHT), at);
-            at += FLOATS_PER_LIGHT;
-        }
-        for (const {index} of masked) {
-            order.set(this._lightData.subarray(index * FLOATS_PER_LIGHT, (index + 1) * FLOATS_PER_LIGHT), at);
-            at += FLOATS_PER_LIGHT;
+        // 没有遮罩直接上传。有遮罩时连续搬运两盏遮罩灯之间的普通灯，两组各自保留原顺序。
+        const plainCount = count - masked.length;
+        const data = this._lightData;
+        let order = data;
+        if (masked.length && masked[0].index < plainCount) {
+            order = this._drawData || (this._drawData = new Float32Array(data.length));
+            let start = 0;
+            for (let k = 0; k < masked.length; k++) {
+                const offset = masked[k].index * FLOATS_PER_LIGHT;
+                if (offset > start) order.set(data.subarray(start, offset), start - (k * FLOATS_PER_LIGHT));
+                order.set(data.subarray(offset, offset + FLOATS_PER_LIGHT), (plainCount + k) * FLOATS_PER_LIGHT);
+                start = offset + FLOATS_PER_LIGHT;
+            }
+            if (start < count * FLOATS_PER_LIGHT) {
+                order.set(data.subarray(start, count * FLOATS_PER_LIGHT), start - (masked.length * FLOATS_PER_LIGHT));
+            }
         }
 
         // Light pass.
@@ -928,12 +938,12 @@ class LightingPipeline {
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, order, 0, count * FLOATS_PER_LIGHT);
             gl.bindBuffer(gl.ARRAY_BUFFER, null);
         }
-        if (plain.length > 0) {
+        if (plainCount > 0) {
             const program = this._programs.light;
             gl.useProgram(program.program);
             twgl.setUniforms(program, {u_size: [lw, lh]});
             gl.bindVertexArray(this._vao);
-            gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, plain.length);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, plainCount);
             gl.bindVertexArray(null);
         }
         if (masked.length > 0) {
@@ -965,7 +975,7 @@ class LightingPipeline {
                 }
                 gl.bindVertexArray(this._singleVao);
                 gl.bindBuffer(gl.ARRAY_BUFFER, this._instanceBuffer);
-                const base = (plain.length + k) * FLOATS_PER_LIGHT * 4;
+                const base = (plainCount + k) * FLOATS_PER_LIGHT * 4;
                 for (let a = 0; a < 4; a++) {
                     gl.vertexAttribPointer(a, 4, gl.FLOAT, false, FLOATS_PER_LIGHT * 4, base + (a * 16));
                 }

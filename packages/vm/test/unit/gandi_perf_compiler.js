@@ -241,7 +241,35 @@ const warpProject = () => {
     return project(b);
 };
 
-const PROJECTS = {warp: warpProject, sound: soundProject, glide: glideProject, glideTo: glideToProject, proc: () => procProject(false), procGlide: () => procProject(true)};
+// 循环里交替读写两张列表。下标取自第三张列表，运行中会从数字变成字符串。
+const listProject = () => {
+    const b = {};
+    const indices = [1, 'last', '2', 0, 3, 'random', 'any'];
+    b.flag = blk('event_whenflagclicked');
+    b.repeat = blk('control_repeat', {inputs: {TIMES: num(indices.length), SUBSTACK: [2, 'inc']}});
+    b.inc = blk('data_changevariableby', {inputs: {VALUE: num(1)}, fields: {VARIABLE: I}});
+    const body = ['inc'];
+    for (const name of ['ints', 'mixed']) {
+        const fields = {LIST: [name, name]};
+        const read = `read_${name}`;
+        const write = `write_${name}`;
+        const log = `log_${name}`;
+        const item = name === 'ints' ? varIn('i', 'i') : text('x');
+        b[write] = blk('data_replaceitemoflist', {fields, inputs: {INDEX: itemI(b, write + '_index'), ITEM: item}});
+        b[read] = blk('data_itemoflist', {fields, inputs: {INDEX: itemI(b, read + '_index')}});
+        addLog(b, log, read);
+        body.push(write, log);
+    }
+    chain(b, ['flag', 'repeat']);
+    chain(b, body);
+    b.inc.topLevel = false;
+    const result = project(b, {lists: {ints: ['ints', [0, 1]], mixed: ['mixed', ['a', 1.5]]}});
+    result.targets[0].lists.vals[1] = indices;
+    return result;
+};
+
+const PROJECTS = {warp: warpProject, sound: soundProject, glide: glideProject, glideTo: glideToProject,
+    proc: () => procProject(false), procGlide: () => procProject(true), lists: listProject};
 
 /** 假的声音库：只记下收到的调用，好比较两边调了什么、按什么顺序。 */
 const fakeBank = calls => ({

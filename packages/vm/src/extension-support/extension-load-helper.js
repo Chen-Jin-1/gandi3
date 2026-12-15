@@ -1,5 +1,6 @@
 // output a Scratch Object contains APIs all extension needed
 const {parse} = require('acorn');
+const expressionScope = require('./extension-expression-scope');
 const BlockType = require('./block-type');
 const ArgumentType = require('./argument-type');
 const TargetType = require('./target-type');
@@ -305,8 +306,16 @@ const prepareExtensionScript = async (url, {guard = () => {}, signal, timeout = 
         }
         const body = imports.length ? rewriteImports(source, imports) : source;
         let compiled;
+        // import 改写会改变类的源码位置。只对位置未改变的独立脚本记录内置函数的来源。
+        if (!imports.length) {
+            try {
+                compiled = expressionScope.prepare(body + sourceURL, syntax, MODULE_IMPORTER);
+            } catch (e) {
+                // 可选的作用域记录失败仍使用原加载流程。
+            }
+        }
         try {
-            compiled = new Function(MODULE_IMPORTER, `"use strict";\n${body}${sourceURL}`);
+            if (!compiled) compiled = new Function(MODULE_IMPORTER, `"use strict";\n${body}${sourceURL}`);
         } catch (error) {
             throw loadError('E_EXTENSION_MODULE', `Extension script cannot be prepared: ${error.message}`);
         }

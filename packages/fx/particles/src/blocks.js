@@ -56,9 +56,13 @@ const truthy = v => v === true || v === 1 || ['true', '1', 'on', '开', '是'].i
 
 export function particleBlocks (ext) {
     const T = ext.text;
-    const cmd = (opcode, text, args = {}, extra = {}) => ({opcode, blockType: 'command', text: T(text), arguments: args, ...extra});
-    const rep = (opcode, text, args = {}, extra = {}) => ({opcode, blockType: 'reporter', text: T(text), arguments: args, disableMonitor: true, ...extra});
-    const boo = (opcode, text, args = {}, extra = {}) => ({opcode, blockType: 'Boolean', text: T(text), arguments: args, disableMonitor: true, ...extra});
+    // 等待播放和渐变会返回 Promise，显式保留调度器的等待路径。
+    const wait = (opcode, text, args) => ({opcode, blockType: 'command', text: T(text), arguments: args});
+    const cmd = (opcode, text, args = {}) => ({...wait(opcode, text, args), compile: 'sync'});
+    const rep = (opcode, text, args = {}) =>
+        ({opcode, blockType: 'reporter', text: T(text), arguments: args, compile: 'sync', disableMonitor: true});
+    const boo = (opcode, text, args = {}, extra = {}) =>
+        ({opcode, blockType: 'Boolean', text: T(text), arguments: args, compile: 'sync', disableMonitor: true, ...extra});
     const hat = (opcode, text, args = {}, extra = {}) => ({opcode, blockType: 'hat', text: T(text), arguments: args,
         isEdgeActivated: false, shouldRestartExistingThreads: false, ...extra});
     const fold = (title, closed) => `---${T(title)}|${closed ? 'fold-closed' : 'fold'}`;
@@ -75,7 +79,7 @@ export function particleBlocks (ext) {
             // 最常用的八块不进任何一节：一进分类先看到积木，不是一排标题
             cmd('play', '在 [AT] 播放 [EFFECT]', {AT: menu('places', MYSELF), EFFECT: menu('effects', 'explosion')}),
             cmd('playAt', '在 x [X] y [Y] 播放 [EFFECT]', {X: num(0), Y: num(0), EFFECT: menu('effects', 'explosion')}),
-            cmd('playWait', '在 [AT] 播放 [EFFECT] 并等待', {AT: menu('places', MYSELF), EFFECT: menu('effects', 'explosion')}),
+            wait('playWait', '在 [AT] 播放 [EFFECT] 并等待', {AT: menu('places', MYSELF), EFFECT: menu('effects', 'explosion')}),
             cmd('controlEmitter', '让 [NAME] [ACTION]', {NAME: menu('emitters', MINE), ACTION: menu('actions', 'start')}),
             cmd('burstEmitter', '让 [NAME] 喷出 [COUNT] 颗', {NAME: menu('emitters', MINE), COUNT: num(30)}),
             cmd('setEmitter', '把 [NAME] 的 [PROP] 设为 [VALUE]', {NAME: menu('emitters', MINE), PROP: menu('props', 'amount'), VALUE: num(100)}),
@@ -85,7 +89,7 @@ export function particleBlocks (ext) {
 
             fold('调整'),
             cmd('changeEmitter', '把 [NAME] 的 [PROP] 增加 [VALUE]', {NAME: menu('emitters', MINE), PROP: menu('props', 'amount'), VALUE: num(10)}),
-            cmd('fadeEmitter', '在 [SECONDS] 秒内把 [NAME] 的 [PROP] 变为 [VALUE]', {SECONDS: num(1), NAME: menu('emitters', MINE),
+            wait('fadeEmitter', '在 [SECONDS] 秒内把 [NAME] 的 [PROP] 变为 [VALUE]', {SECONDS: num(1), NAME: menu('emitters', MINE),
                 PROP: menu('props', 'amount'), VALUE: num(0)}),
             rep('emitterValue', '[NAME] 的 [PROP]', {NAME: menu('emitters', MINE), PROP: menu('values', 'amount')}),
             cmd('setEmitterEffect', '把 [NAME] 换成 [EFFECT]', {NAME: menu('emitters', MINE), EFFECT: menu('effects', 'fire')}),
@@ -125,6 +129,38 @@ export function particleBlocks (ext) {
     return info;
 }
 
+// 角色发射器共享方法和 getter。渐变会跨帧持有把手，配置和粒子组须按访问时的状态读取。
+class RigHandle {
+    constructor (ext, target, itemId) {
+        this.ext = ext;
+        this.target = target;
+        this.itemId = itemId;
+        this.kind = 'rig';
+        this.key = `${target.id}:${itemId}`;
+    }
+    get data () {
+        return normalizeEmitterItem(this.ext.emitterRig.dataFor(this.target, this.itemId));
+    }
+    get asset () {
+        return effectOf(this.ext.controller, this.data.effect);
+    }
+    get group () {
+        return this.ext.emitterRig.group(this.target, this.itemId);
+    }
+    get alive () {
+        return (this.ext.runtime.targets || []).includes(this.target);
+    }
+    patch (changes) {
+        this.ext.emitterRig.override(this.target, changes, this.itemId);
+    }
+    reset () {
+        this.ext.emitterRig.clearOverride(this.target, this.itemId);
+    }
+    remove () {
+        // 角色身上的不归「删除」管
+    }
+}
+
 export const particleMethods = {
     openRig () {
         globalThis.__gandi3OpenBeside?.('rig', 'blocks');
@@ -153,57 +189,46 @@ export const particleMethods = {
         if (!target || target.isStage) {
             return [];
         }
-        return this.emitterRig.items(target).map(normalizeEmitterItem).filter(it => it.on !== false);
+        const items = [];
+        for (const raw of this.emitterRig.items(target)) {
+            const item = normalizeEmitterItem(raw);
+            if (item.on !== false) items.push(item);
+        }
+        return items;
     },
     /** 角色身上的一条 → 把手（和场景里的把手同一组方法）。 */
     rigHandle (target, itemId) {
-        const ext = this;
-        return {
-            kind: 'rig',
-            key: `${target.id}:${itemId}`,
-            get data () {
-                return normalizeEmitterItem(ext.emitterRig.dataFor(target, itemId));
-            },
-            get asset () {
-                return effectOf(ext.controller, this.data.effect);
-            },
-            get group () {
-                return ext.emitterRig.group(target, itemId);
-            },
-            get alive () {
-                return (ext.runtime.targets || []).includes(target);
-            },
-            patch (p) {
-                ext.emitterRig.override(target, p, itemId);
-            },
-            reset () {
-                ext.emitterRig.clearOverride(target, itemId);
-            },
-            remove () {
-                // 角色身上的不归「删除」管
-            }
-        };
+        return new RigHandle(this, target, itemId);
     },
     /**
      * 名字 → 把手们。`_mine_`：我身上全部（舞台 = 这个场景里全部）；`_last_`：这段脚本刚播放的；
      * 其余按名字找：先我身上的，再场景里的。同名的都算。
      */
-    emittersNamed (name, util) {
+    emittersNamed (name, util, readKey = null) {
         const key = String(name ?? MINE);
         const target = util?.target;
         if (key === LAST) {
             const handle = util?.thread?.[LAST_KEY];
             return handle && handle.alive ? [handle] : [];
         }
-        const mine = this.myItems(target);
-        if (key === MINE || key === '') {
-            return target && !target.isStage ? mine.map(it => this.rigHandle(target, it.id)) : this.sceneEmitters.find();
+        const all = key === MINE || key === '';
+        if (!target || target.isStage) {
+            return all ? this.sceneEmitters.find() : this.sceneEmitters.find(key);
         }
-        const named = mine.filter(it => this.emitterName(it) === key);
-        if (named.length) {
-            return named.map(it => this.rigHandle(target, it.id));
+        const handles = [];
+        for (const item of this.myItems(target)) {
+            if (!all && this.emitterName(item) !== key) continue;
+            // 同步读数直接使用这次遍历拿到的配置，避免每一条再回头扫描整组。
+            // 只有粒子数需要累加，其他属性读第一条。命令和跨帧渐变仍使用实时把手。
+            if (readKey === null) {
+                handles.push(this.rigHandle(target, item.id));
+            } else if (readKey === 'count') {
+                handles.push({kind: 'rig', data: item, group: this.emitterRig.group(target, item.id)});
+            } else {
+                return [{kind: 'rig', data: item}];
+            }
         }
-        return this.sceneEmitters.find(key);
+        return all || handles.length ? handles : this.sceneEmitters.find(key);
     },
     /** 这一组还没建出来（这一帧刚放的）：等同步完再做。 */
     whenBuilt (handle, fn) {
@@ -331,7 +356,8 @@ export const particleMethods = {
      * 方向读的是设的那个数：身上的是相对我面朝的方向，场景里的是舞台方向；没设过就是效果里画的方向换算过来。
      */
     valueOf (handle, key) {
-        const d = handle.data, asset = handle.asset;
+        const d = handle.data;
+        const asset = effectOf(this.controller, d.effect);
         if (!asset) {
             return key === 'count' ? 0 : '';
         }
@@ -495,7 +521,7 @@ export const particleMethods = {
     },
     emitterValue (a, util) {
         const key = this.propKey(a.PROP);
-        const handles = this.emittersNamed(a.NAME, util);
+        const handles = this.emittersNamed(a.NAME, util, key);
         if (key === 'count') {
             let n = 0;
             for (const handle of handles) {

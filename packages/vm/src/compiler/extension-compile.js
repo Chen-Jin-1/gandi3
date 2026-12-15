@@ -193,6 +193,20 @@ const lookupBlockInfo = (runtime, fullOpcode) => {
     return null;
 };
 
+// 同一脚本及它调用的自制积木只查一次每种 opcode，包括未命中的原生积木。
+// 缓存只活到这次分析结束，扩展替换、卸载或刷新后，下一次编译会读新的注册表。
+const createBlockLookup = runtime => {
+    const cache = new Map();
+    return opcode => {
+        let block = cache.get(opcode);
+        if (block === undefined) {
+            block = lookupBlockInfo(runtime, opcode);
+            cache.set(opcode, block);
+        }
+        return block;
+    };
+};
+
 /**
  * The compile spec of an opcode, or null.
  * @param {object} runtime The runtime.
@@ -209,6 +223,7 @@ module.exports = {
     enabled: true,
     normalize,
     lookupBlockInfo,
+    createBlockLookup,
     specOf,
     placeholdersOf,
     PLACEHOLDER,

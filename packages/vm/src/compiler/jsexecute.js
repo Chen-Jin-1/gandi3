@@ -12,6 +12,8 @@ const globalState = {
     Cast: require('../util/cast'),
     log: require('../util/log'),
     blockUtility: require('./compat-block-utility'),
+    bindExtensionExpression: require('./extension-expression').bind,
+    prepareHotReporter: require('./extension-hot').prepare,
     NumericVariables: require('./numeric-variables'),
     CoreMath: require('../util/core-math'),
     thread: null
@@ -51,16 +53,13 @@ const compatSyncViolation = (value, thread, opcode) => {
     return value;
 }`;
 
-baseRuntime += `let stuckCounter = 0;
-const isStuck = () => {
-    // The real time is not checked on every call for performance.
-    stuckCounter++;
-    if (stuckCounter === 100) {
-        stuckCounter = 0;
-        return globalState.thread.target.runtime.sequencer.timer.timeElapsed() > 500;
-    }
-    return false;
-};`;
+// 把读时钟留在冷路径。热循环只做倒计数，仍然每 100 次按调度器的实际预算检查一次。
+baseRuntime += `let stuckCounter = 100;
+const checkWarpTime = () => {
+    stuckCounter = 100;
+    return globalState.thread.target.runtime.sequencer.timer.timeElapsed() > 500;
+};
+const isStuck = () => --stuckCounter === 0 && checkWarpTime();`;
 
 /**
  * Start hats by opcode.
@@ -415,7 +414,10 @@ baseRuntime += `const compareEqualSlow = (v1, v2) => {
     if (isNaN(n2) || (n2 === 0 && isNotActuallyZero(v2))) return ('' + v1).toLowerCase() === ('' + v2).toLowerCase();
     return n1 === n2;
 };
-const compareEqual = (v1, v2) => (typeof v1 === 'number' && typeof v2 === 'number' && !isNaN(v1) && !isNaN(v2) || v1 === v2) ? v1 === v2 : compareEqualSlow(v1, v2);`;
+const compareEqual = (v1, v2) => {
+    if (typeof v1 === 'number' && typeof v2 === 'number' && v1 === v1 && v2 === v2) return v1 === v2;
+    return v1 === v2 || compareEqualSlow(v1, v2);
+};`;
 
 /**
  * Case-insensitive string equality against a constant that was already lower-cased at compile time.
@@ -450,7 +452,7 @@ runtimeFunctions.compareGreaterThan = `const compareGreaterThanSlow = (v1, v2) =
     }
     return n1 > n2;
 };
-const compareGreaterThan = (v1, v2) => typeof v1 === 'number' && typeof v2 === 'number' && !isNaN(v1) ? v1 > v2 : compareGreaterThanSlow(v1, v2)`;
+const compareGreaterThan = (v1, v2) => typeof v1 === 'number' && typeof v2 === 'number' && !Number.isNaN(v1) ? v1 > v2 : compareGreaterThanSlow(v1, v2)`;
 
 /**
  * Determine if one value is less than another.
@@ -473,7 +475,7 @@ runtimeFunctions.compareLessThan = `const compareLessThanSlow = (v1, v2) => {
     }
     return n1 < n2;
 };
-const compareLessThan = (v1, v2) => typeof v1 === 'number' && typeof v2 === 'number' && !isNaN(v2) ? v1 < v2 : compareLessThanSlow(v1, v2)`;
+const compareLessThan = (v1, v2) => typeof v1 === 'number' && typeof v2 === 'number' && !Number.isNaN(v2) ? v1 < v2 : compareLessThanSlow(v1, v2)`;
 
 /**
  * Generate a random integer.
@@ -616,19 +618,39 @@ const listIndex = (index, length) => {
     return index < 1 || index > length ? -1 : index - 1;
 };`;
 
+// 只有「第几个字符」紧接着当数字使用时才会生成。整数限在 15 位以内，
+// 保证整除前浮点舍入不会把商推进下一位；其余输入照旧按 JS 的字符串表示取字符。
+runtimeFunctions.letterAsNumber = `const decimalPlaces = [1, 10, 100, 1000, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15];
+const letterAsNumber = (value, position) => {
+    const index = (position | 0) - 1;
+    if (Number.isInteger(value) && value >= 0 && value < 1e15) {
+        if (index < 0 || index >= 15 || value < decimalPlaces[index]) return 0;
+        // 二分找最高位，避免字符串分配和 log10 在整十进制边界处的舍入。
+        let leading = value >= 1e8 ? 8 : 0;
+        if (value >= decimalPlaces[leading + 4]) leading += 4;
+        if (value >= decimalPlaces[leading + 2]) leading += 2;
+        if (value >= decimalPlaces[leading + 1]) leading++;
+        const prefix = Math.floor(value / decimalPlaces[leading - index]);
+        return prefix - Math.floor(prefix / 10) * 10;
+    }
+    return +('' + value)[index] || 0;
+}`;
+
 /**
- * Get a value from a list.
+ * 动态下标常常来自另一张列表。数字路径只取整、检查一次边界，字符串仍支持 last / random / any。
  * @param {Array} list The list
  * @param {*} idx The 1-indexed index in the list.
  * @returns {*} The list item, otherwise empty string if it does not exist.
  */
-runtimeFunctions.listGet = `const listGet = (list, idx) => {
-    const index = listIndex(idx, list.length);
-    if (index === -1) {
-        return '';
+const listGetBody = `{
+    if (typeof idx === 'number') {
+        const index = idx | 0;
+        return index >= 1 && index <= list.length ? list[index - 1] : '';
     }
-    return list[index];
+    const index = listIndexSlow(idx, list.length);
+    return index === -1 ? '' : list[index];
 }`;
+runtimeFunctions.listGet = `const listGet = (list, idx) => ${listGetBody}`;
 
 /**
  * Replace a value in a list.
@@ -636,14 +658,20 @@ runtimeFunctions.listGet = `const listGet = (list, idx) => {
  * @param {*} idx List index, Scratch style.
  * @param {*} value The new value.
  */
-runtimeFunctions.listReplace = `const listReplace = (list, idx, value) => {
-    const index = listIndex(idx, list.value.length);
-    if (index === -1) {
-        return;
+const listReplaceBody = `{
+    let index;
+    if (typeof idx === 'number') {
+        index = idx | 0;
+        if (index < 1 || index > list.value.length) return;
+        index--;
+    } else {
+        index = listIndexSlow(idx, list.value.length);
+        if (index === -1) return;
     }
     list.value[index] = value;
     list._monitorUpToDate = false;
 }`;
+runtimeFunctions.listReplace = `const listReplace = (list, idx, value) => ${listReplaceBody}`;
 
 /**
  * Insert a value in a list.
@@ -866,6 +894,9 @@ const scopedEval = source => {
 };
 
 execute.scopedEval = scopedEval;
+// 以编译器生成的局部名区分列表，让同一脚本中的整数、浮点和混合数组各自积累类型反馈。
+execute.listReader = local => `function read_${local}(list, idx) ${listGetBody}`;
+execute.listWriter = local => `function write_${local}(list, idx, value) ${listReplaceBody}`;
 execute.runtimeSourceText = () => baseRuntime + Object.keys(runtimeFunctions).sort()
     .map(name => `${name}=${runtimeFunctions[name]}`).join('\n');
 execute.runtimeFunctions = runtimeFunctions;
