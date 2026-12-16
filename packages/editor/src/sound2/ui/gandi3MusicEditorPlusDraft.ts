@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * Plus 的会话草稿：按“角色 + 当前乐曲”分开，标签切换/返回列表时不丢。
+ * Plus 的会话草稿：按“角色 + 当前乐曲”分开，返回列表后可以继续编辑。
  */
 export type PlusSample = {bytes: ArrayBuffer; name: string};
 export type PlusDraft = {json: string; fileId: string | null; samples?: Map<string, PlusSample>};
@@ -16,13 +16,9 @@ export const bindPlusDraftToSound = (targetId: string, soundItemId: string, draf
     promotedKeys.set(soundKey(targetId, soundItemId), draftKey);
 };
 
-/** Only use the persisted VM sound item ID, never the sound bank's playback ID. */
-export const plusSoundSessionKey = (targetId?: string | null, soundItemId?: string | null): string => {
-    if (!targetId) return 'default';
-    if (!soundItemId) return `target:${targetId}`;
-    const key = soundKey(targetId, soundItemId);
-    return promotedKeys.get(key) ?? key;
-};
+/** Only sounds created in Plus have a session key. */
+export const plusSoundSessionKey = (targetId: string, soundItemId: string): string | undefined =>
+    promotedKeys.get(soundKey(targetId, soundItemId));
 
 export const newPlusDraftKey = (targetId?: string | null): string =>
     `draft:${targetId || ''}:${++draftSequence}`;

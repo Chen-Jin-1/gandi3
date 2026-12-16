@@ -378,22 +378,9 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         (targetId ? currentAsset(targetId, 'sound') : 0));
 
     const [shape, setShape] = useState<EditorShape>('wave');
-    // Plus 草稿按「角色 + 当前乐曲」分开；普通乐曲之间不串工程。
-    const [plusKey, setPlusKey] = useState('');
+    const [plusSession, setPlusSession] = useState<{targetId: string; key: string} | null>(null);
     const plusDraftKey = useRef<string | null>(null);
-    const [plusMounted, setPlusMounted] = useState(false);
     const selectedSoundItemId = targetId && !fileMode ? soundItemId(targetId, selected) : null;
-
-    useEffect(() => {
-        // 第一次进 Plus 才加载 573KB 脚本；之后常驻，保留会话状态。
-        if (shape === 'plus') setPlusMounted(true);
-    }, [shape]);
-
-    const plusFileId = fileMode ? fileSource?.id : undefined;
-    useEffect(() => {
-        if (!plusFileId && draft.current && plusDraftKey.current) return;
-        setPlusKey(plusFileId ? `file:${plusFileId}` : plusSoundSessionKey(targetId, selectedSoundItemId));
-    }, [targetId, selectedSoundItemId, plusFileId]);
     /* 走带条上那个跟随键要画出开没开；真正读这个值的是编曲台和卷帘。 */
     const follow = useFollowing();
     const [history, setHistory] = useState<History | null>(null);
@@ -609,6 +596,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         if (fileSource) {
             leaveSoundRef.current();
             transport.current?.stop();
+            setPlusSession(null);
             setFileProblem(null);
             setHistory(null);
             filePristine.current = null;
@@ -786,6 +774,14 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
 
     const sample = doc && isSampleDoc(doc) ? doc : null;
     const score = doc?.kind === 'score' ? doc.score : null;
+    // 声音会异步加载。等文档和当前选中的声音对上后再恢复它的 Plus 草稿。
+    const plusKey = !fileMode && score && targetId && plusSession?.targetId === targetId && (
+        draft.current
+            ? plusDraftKey.current === plusSession.key
+            : selectedSoundItemId && loadedSound.current?.targetId === targetId &&
+                loadedSound.current.id === selectedSoundItemId &&
+                plusSoundSessionKey(targetId, selectedSoundItemId) === plusSession.key
+    ) ? plusSession.key : null;
 
     /*
      * 乐曲和音色在波形/频谱形态下看什么。
@@ -1036,7 +1032,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     useEffect(() => {
         const onKey = (e: KeyboardEvent): void => {
             // Plus 页有自己的走带/撤销；原乐曲的快捷键不能在这里生效。
-            if (shape === 'plus') return;
+            if (plusKey) return;
             if (!(e.ctrlKey || e.metaKey) || e.isComposing) {
                 return;
             }
@@ -1060,12 +1056,12 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [history, shape]);
+    }, [history, plusKey]);
 
     // 切到 Plus 时停掉原乐曲，避免两个播放器同时响。
     useEffect(() => {
-        if (shape === 'plus') transport.current?.stop();
-    }, [shape]);
+        if (plusKey) transport.current?.stop();
+    }, [plusKey]);
 
     /**
      * 编曲台底部被它自己的东西占掉了多高。
@@ -1935,7 +1931,9 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
             clearMediaSource('audio');
             if (audioSource() !== null) return;
         }
-        setPlusKey(plusSoundSessionKey(targetId, soundItemId(targetId, index)));
+        const id = soundItemId(targetId, index);
+        const key = id && plusSoundSessionKey(targetId, id);
+        setPlusSession(key ? {targetId, key} : null);
         setCurrentAsset(targetId, 'sound', index);
         setNavBack(false);
         navigated.current = true;
@@ -1946,6 +1944,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     const showList = useCallback(() => {
         transport.current?.stop();
         leaveSoundRef.current();
+        setPlusSession(null);
         setNavBack(true);
         navigated.current = true;
         setInEditor(false);
@@ -2081,8 +2080,8 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
             /* 记住原文件名：再导出去时还叫这个，而不是一律「乐曲.mid」。 */
             draftName.current = file.name.replace(/\.(midi?|MIDI?)$/, '') || i18nT('乐曲');
             draftFolder.current = folder;
-            plusDraftKey.current = newPlusDraftKey(targetId);
-            setPlusKey(plusDraftKey.current);
+            plusDraftKey.current = null;
+            setPlusSession(null);
             setHistory(createHistory({kind: 'score', score: fresh}));
             setTrackId(fresh.tracks[0]?.id ?? null);
             setPicked(new Set());
@@ -2171,8 +2170,8 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         /* 新建的曲子不该继承上一次导入的文件名。 */
         draftName.current = '';
         draftFolder.current = listPlaceOf(targetId);
-        plusDraftKey.current = newPlusDraftKey(targetId);
-        setPlusKey(plusDraftKey.current);
+        plusDraftKey.current = null;
+        setPlusSession(null);
         setHistory(createHistory({kind: 'score', score: fresh}));
         setTrackId(fresh.tracks[0]?.id ?? null);
         setPicked(new Set());
@@ -2189,9 +2188,12 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
 
     /** 新曲使用自己的草稿，不影响声音库里上一首曲子。 */
     const onNewScorePlus = useCallback(() => {
+        if (!targetId) return;
         onNewScore();
-        setShape('plus');
-    }, [onNewScore]);
+        const key = newPlusDraftKey(targetId);
+        plusDraftKey.current = key;
+        setPlusSession({targetId, key});
+    }, [onNewScore, targetId]);
 
     /* ---- 检查器 ------------------------------------------------------- */
 
@@ -2399,8 +2401,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     }, [currentKind, tweakable]);
 
     useEffect(() => {
-        // Plus 是隐藏模式，不在形态列表里；不能因为“列表里没有”就被重置。
-        if (shape === 'plus') return;
         if (!shapes.some(s => s.value === shape)) {
             setShape(shapes[0].value);
         }
@@ -2949,7 +2949,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         }
         return true;
     };
-    const railOpen = shape !== 'plus' && rail !== null && railShown(rail);
+    const railOpen = !plusKey && rail !== null && railShown(rail);
 
     /** 主区画什么。**每一条分支都必须有东西可画**（UI-SPEC 铁律 2）。 */
     const stage = (() => {
@@ -2974,7 +2974,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
             );
         }
 
-        if (shape === 'plus') {
+        if (plusKey) {
             return null;
         }
 
@@ -3449,13 +3449,9 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
 
             <div className="s2-stage">
                 <div className="s2-canvas-host">{stage}</div>
-                {currentKind === 'score' && plusMounted ? (
-                    <div
-                        className={`s2-plus-workshop${shape === 'plus' ? ' is-active' : ''}`}
-                        ref={node => { if (node) node.inert = shape !== 'plus'; }}
-                    >
-                        {/* 常驻挂载：切波形/频谱再回来时，撤销栈、循环区、导出选项都还在。 */}
-                        <Gandi3MusicEditorPlus targetId={targetId} active={shape === 'plus'} sessionKey={plusKey || plusSoundSessionKey(targetId, selectedSoundItemId)} />
+                {plusKey ? (
+                    <div className="s2-plus-workshop is-active">
+                        <Gandi3MusicEditorPlus targetId={targetId} sessionKey={plusKey} />
                     </div>
                 ) : null}
 
@@ -3465,7 +3461,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 这两个共用同一个 `view`（采样帧），所以一条就够；乐曲那一档不画 ——
                   * 编曲台和卷帘各自带着自己的那条。
                   */}
-                {(shape === 'wave' || shape === 'spectrum') && shown && docLength(shown) > 0 ? (
+                {!plusKey && (shape === 'wave' || shape === 'spectrum') && shown && docLength(shown) > 0 ? (
                     <HScroll
                         from={view.from}
                         to={view.to}
@@ -3528,7 +3524,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 只是上一版无条件把 score 传了进去，于是每一页的工具栏长得
                   * 一模一样 —— 那正是"不管什么页面都是这个工具栏"。
                   */}
-                {shape === 'plus' ? null : <TransportBar
+                {plusKey ? null : <TransportBar
                     state={tstate}
                     transport={transport.current}
                     hasDoc={!!doc}
@@ -3556,7 +3552,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 采样只有波形/频谱，乐曲多一个编谱，音色只有音色。第一版四个
                   * 常驻按钮，结果四分之三的时候点过去都是"这不是那个"的空状态。
                   */}
-                {shape !== 'plus' && shapes.length > 1 ? (
+                {!plusKey && shapes.length > 1 ? (
                     <div className="s2-float is-shapes">
                         {shapes.map(s => (
                             <Btn
@@ -3588,7 +3584,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   */}
 
                 {/* 右栏：默认收起成一条图标带；Plus 页不显示原声音检查器。 */}
-                {shape === 'plus' ? null : <div className="s2-rail-tabs">
+                {plusKey ? null : <div className="s2-rail-tabs">
                     {RAIL.map(p => {
                         if (!railShown(p.value)) {
                             return null;
@@ -3689,7 +3685,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 曲子变成工程里的一条声音（渲染成音频），导出是把**音符**拿去
                   * 别的软件里接着编。
                   */}
-                {doc && shape !== 'plus' ? (
+                {doc && !plusKey ? (
                     <div
                         className="s2-save-row"
                         style={bottomInset ? {bottom: `calc(var(--s2-float) + ${bottomInset}px)`} : undefined}
