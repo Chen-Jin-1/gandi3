@@ -4457,13 +4457,18 @@ class Runtime extends EventEmitter {
         this.resetRunId();
     }
 
+    // 镜头扩展挂在这里，与角色共用同一次采样的进度。分别读取时钟可能刚好跨过一毫秒。
+    _interpolateTargets (progressInFrame) {
+        interpolate.interpolate(this, progressInFrame);
+    }
+
     _renderInterpolatedPositions () {
         const frameStarted = this._lastStepTime;
         const now = Date.now();
         const timeSinceStart = now - frameStarted;
         const progressInFrame = Math.min(1, Math.max(0, timeSinceStart / this.currentStepTime));
 
-        interpolate.interpolate(this, progressInFrame);
+        this._interpolateTargets(progressInFrame);
 
         if (this.renderer) {
             // 补帧时步里不画，画面全由这里出：帧计量要在这里记出图，不然调试信息的帧率一直是 0

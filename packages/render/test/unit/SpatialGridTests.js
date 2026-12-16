@@ -389,6 +389,38 @@ tap.test('克隆体很多：几千个、来回建删，网格账目不乱', t =>
     t.end();
 });
 
+tap.test('连续单目标碰撞：只跳过范围仍有效且不相交的候选', t => {
+    const r = makeRenderer();
+    const skin = new TestSkin(0, 20, 20, makeRand(13));
+    const [self, a, b] = [0, 80, 160].map(x => {
+        const id = r.createDrawable('sprite');
+        r._allDrawables[id].skin = skin;
+        r.updateDrawablePosition(id, [x, 0]);
+        return id;
+    });
+    const touches = id => r.isTouchingDrawables(self, [id]);
+    t.notOk(touches(a));
+    t.notOk(touches(b));
+    t.ok(r._separatedPair(r._allDrawables[self], r._allDrawables[a]));
+    r.updateDrawablePosition(a, [0, 0]);
+    t.ok(touches(a), '候选移到提问方身上');
+    r.updateDrawablePosition(self, [160, 0]);
+    t.ok(touches(b), '提问方移到候选身上');
+    r.updateDrawablePosition(self, [0, 0]);
+    t.ok(touches(a));
+    const original = r._touchingBounds;
+    let called = false;
+    r._touchingBounds = id => {
+        called = true;
+        return original.call(r, id);
+    };
+    t.notOk(touches(b));
+    t.ok(called, '扩展替换范围计算时重新查询');
+    r._touchingBounds = original;
+    t.ok(touches(a), '还原范围计算后重新查询');
+    t.end();
+});
+
 tap.test('离屏组里的不进主网格，pick 看不见', t => {
     const rand = makeRand(7);
     const r = makeRenderer();

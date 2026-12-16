@@ -728,6 +728,8 @@ class RenderWebGL extends EventEmitter {
         }
         /** 碰撞结果备忘录的帧代次，见文件顶上那段说明。 */
         this._collisionFrame = 0;
+        // 多莉 Pro 等扩展逐个问同一角色碰到了谁。只在这一帧里复用上一次单目标查询的范围。
+        this._singleTouch = null;
         /**
          * 空间网格（见 SpatialGrid）：第一次有人问「谁挨着谁」时才建。
          * @type {?SpatialGrid}
@@ -2643,6 +2645,7 @@ class RenderWebGL extends EventEmitter {
         // 放在早退之前：备忘录以「一帧」为寿命上限，舞台不脏的那些帧也得算一帧，
         // 否则静止画面上的备忘录会一直活着，扩展的猴补丁就有了可乘之机。
         this._collisionFrame++;
+        this._singleTouch = null;
         // 也在早退之前：会动的皮肤到点换画面，换了这一帧就得画。渲染器自己没有时钟，
         // 不问这一句的话，静止的舞台上动图永远停在第一帧。
         if (this._mediaSkins.size !== 0) {
@@ -3310,6 +3313,14 @@ class RenderWebGL extends EventEmitter {
                 __memoStats.hits++;
                 return memo.result;
             }
+            // 候选变了，整次查询不能复用。同一个提问方仍可用上次的范围排除远处的候选。
+            // 只做和 _candidatesTouching 相同的包围盒否决，可能相交的仍走完整像素检测。
+            if (candidateIDs.length === 1 && this._singleTouch && memo && !memo.result &&
+                this._separatedPair(self, this._allDrawables[candidateIDs[0]])) {
+                // 连续排除时不为每个远处的目标重写整份备忘录。
+                memo.frame = -1;
+                return false;
+            }
         }
         // 扫描暂存借自分层池，见文件顶部「每层扫描暂存」。
         const lv = __acquireCandLevel();
@@ -3318,6 +3329,20 @@ class RenderWebGL extends EventEmitter {
         } finally {
             __releaseCandLevel();
         }
+    }
+
+    // 提问方的范围受舞台裁剪影响，候选的范围则是未裁剪的取整包围盒。
+    // 扩展接管了范围计算时，交回原查询，让它有机会重新计算。
+    _separatedPair (self, other) {
+        const last = this._singleTouch;
+        if (last.self !== self || last.gen !== self._collisionGen ||
+            last.hull !== self._transformedHullPoints || !other || !other._collisionBounds ||
+            other._collisionBoundsGen !== other._collisionGen ||
+            other._collisionBoundsHull !== other._transformedHullPoints) return false;
+        if (last.offscreen !== this.offscreenTouching || last.left !== this._xLeft || last.right !== this._xRight ||
+            last.bottom !== this._yBottom || last.top !== this._yTop) return false;
+        return this._touchingBounds === __stockTouchingBounds && this._candidatesTouching === __stockCandidates &&
+            self.getFastBounds === __stockFastBounds && !last.bounds.intersects(other._collisionBounds);
     }
 
     /**
@@ -3982,6 +4007,22 @@ class RenderWebGL extends EventEmitter {
         const result = [];
         if (bounds === null) {
             return result;
+        }
+        if (candidateIDs.length === 1 && this._touchingBounds === __stockTouchingBounds) {
+            const self = this._allDrawables[drawableID];
+            // 目标挤在一起连续命中时，直接走像素检查。
+            if (self.getFastBounds === __stockFastBounds && (!self._touchMemo || !self._touchMemo.result)) {
+                const last = this._singleTouch || (this._singleTouch = {});
+                last.self = self;
+                last.gen = self._collisionGen;
+                last.hull = self._transformedHullPoints;
+                last.offscreen = this.offscreenTouching;
+                last.left = this._xLeft;
+                last.right = this._xRight;
+                last.bottom = this._yBottom;
+                last.top = this._yTop;
+                last.bounds = bounds;
+            }
         }
         // 候选多时先问空间网格「哪些在这块地方附近」，打上戳；下面循环里没戳的直接否决。
         // 这一步在 _touchingBounds 之后：量自己的包围盒可能让皮肤换 mip、把别的 drawable 记脏。
@@ -6343,6 +6384,9 @@ const OWN_SYNC = GandiShaderManager.prototype.sync;
  * @type {object}
  */
 __stockSampleColor3b = RenderWebGL.sampleColor3b;
+const __stockTouchingBounds = RenderWebGL.prototype._touchingBounds;
+const __stockCandidates = RenderWebGL.prototype._candidatesTouching;
+const __stockFastBounds = Drawable.prototype.getFastBounds;
 
 RenderWebGL.CollisionReference = CollisionReference;
 // 给探针用：量位图内存、确认快路径真的走到了。产品代码不读它。
