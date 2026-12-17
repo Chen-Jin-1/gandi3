@@ -4,11 +4,13 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-12E8E0?style=flat-square)](LICENSE) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-FFE600?style=flat-square)](CONTRIBUTING.md) ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black) ![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=flat-square&logo=vite&logoColor=white) ![WebGL](https://img.shields.io/badge/WebGL-2D_renderer-990000?style=flat-square&logo=webgl&logoColor=white) ![pnpm](https://img.shields.io/badge/pnpm-workspace-F69220?style=flat-square&logo=pnpm&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-12E8E0?style=flat-square)](LICENSE) [![GitHub stars](https://img.shields.io/github/stars/kukemc/gandi3?style=flat-square&label=Stars&color=FFE600)](https://github.com/kukemc/gandi3/stargazers) [![Forks](https://img.shields.io/github/forks/kukemc/gandi3?style=flat-square&label=Forks&color=12E8E0)](https://github.com/kukemc/gandi3/forks) [![Open issues](https://img.shields.io/github/issues/kukemc/gandi3?style=flat-square)](https://github.com/kukemc/gandi3/issues) [![CI status on main](https://img.shields.io/github/actions/workflow/status/kukemc/gandi3/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kukemc/gandi3/actions/workflows/ci.yml) [![Latest release](https://img.shields.io/github/v/release/kukemc/gandi3?style=flat-square&label=release&color=646CFF)](https://github.com/kukemc/gandi3/releases/latest) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-FFE600?style=flat-square)](CONTRIBUTING.md)
+<br>
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black) ![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=flat-square&logo=vite&logoColor=white) ![WebGL](https://img.shields.io/badge/WebGL-2D_renderer-990000?style=flat-square&logo=webgl&logoColor=white) ![pnpm](https://img.shields.io/badge/pnpm-workspace-F69220?style=flat-square&logo=pnpm&logoColor=white)
 
-**[Launch Editor](https://gandi.kuke.ink/editor/)** · **[Documentation](https://gandi.kuke.ink/docs/)** · [Website](https://gandi.kuke.ink) · [Contributing](CONTRIBUTING.md) · [Changelog](packages/editor/docs/CHANGELOG.md)
+**[Launch Editor](https://gandi.kuke.ink/editor/)** · **[Documentation](https://gandi.kuke.ink/docs/)** · [Trailer](https://www.bilibili.com/video/BV1XvyTzqEdG) · [Website](https://gandi.kuke.ink) · [Contributing](CONTRIBUTING.md) · [Changelog](packages/editor/docs/CHANGELOG.md)
 
-<sub>[Workspace](#design-language-multi-window-and-custom-layouts) · [2D Engine](#built-in-2d-game-engine) · [Themes & Plugins](#custom-themes-plugins-and-extensions) · [Art & Audio](#built-in-art-and-audio-tools) · [Debugger](#debug-workbench-and-diagnostics) · [Performance](#compiler-clones-and-runtime-performance) · [Text & AI](#text-syntax-code-mode-and-ai-workflows) · [Getting Started](#getting-started)</sub>
+<sub>[Workspace](#design-language-multi-window-and-custom-layouts) · [2D Engine](#built-in-2d-game-engine) · [Themes & Plugins](#custom-themes-plugins-and-extensions) · [Art & Audio](#built-in-art-and-audio-tools) · [Debugger](#debug-workbench-and-diagnostics) · [Performance](#compiler-clones-and-runtime-performance) · [Text & AI](#text-syntax-code-mode-and-ai-workflows) · [Getting Started](#getting-started) · [Star History](#star-history)</sub>
 
 </div>
 
@@ -17,6 +19,12 @@
 **Gandi 3** rebuilds Scratch—the visual block language millions learned to program with—into a **visual 2D game engine**. You still write logic with familiar blocks, backed by a modern design language, a dockable multi-window workspace, built-in 2D engine systems (physics, lighting, particles, tile maps, animation state machines, input, and a full debugger), and deep customization across themes, plugins, and extensions. Both the editor and runtime are engineered to stay smooth even on projects with tens of thousands of blocks.
 
 Standard Scratch `.sb3` files and Gandi 2 projects open directly out of the box.
+
+<div align="center">
+<a href="https://www.bilibili.com/video/BV1XvyTzqEdG"><img src=".github/assets/en/trailer.jpg" alt="Watch the Gandi 3.0 trailer on Bilibili (3:25)" width="96%"></a>
+<br>
+<sub><a href="https://www.bilibili.com/video/BV1XvyTzqEdG">Watch the trailer on Bilibili</a> (on-screen text in Chinese)</sub>
+</div>
 
 <div align="center">
 <img src=".github/assets/en/editor.png" alt="The Gandi 3 editor: sprites and block palette on the left, a workspace in the center, and the stage floating at the top right" width="96%">
@@ -223,6 +231,25 @@ Contributions of every size matter—whether fixing a typo, improving translatio
 - Browse issues labeled `good first issue` to find approachable starting points.
 - Follow our **[Code of Conduct](CODE_OF_CONDUCT.md)**.
 - Found a security vulnerability? Please report it privately via **[SECURITY.md](SECURITY.md)** rather than opening a public issue.
+
+## Contributors
+
+Thanks to everyone who has contributed to Gandi 3!
+
+<a href="https://github.com/kukemc/gandi3/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=kukemc/gandi3" alt="Contributors to Gandi 3">
+</a>
+
+## Star History
+
+<div align="center">
+<a href="https://www.star-history.com/#kukemc/gandi3&amp;type=date&amp;legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=kukemc/gandi3&amp;type=date&amp;legend=top-left&amp;theme=dark">
+    <img src="https://api.star-history.com/chart?repos=kukemc/gandi3&amp;type=date&amp;legend=top-left" alt="Cumulative GitHub stars for Gandi 3 over time" width="88%">
+  </picture>
+</a>
+</div>
 
 ## Acknowledgements
 

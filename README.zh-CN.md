@@ -4,11 +4,13 @@
 
 [English](README.md) · **简体中文**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-12E8E0?style=flat-square)](LICENSE) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-FFE600?style=flat-square)](CONTRIBUTING.zh-CN.md) ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black) ![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=flat-square&logo=vite&logoColor=white) ![WebGL](https://img.shields.io/badge/WebGL-2D_渲染-990000?style=flat-square&logo=webgl&logoColor=white) ![pnpm](https://img.shields.io/badge/pnpm-workspace-F69220?style=flat-square&logo=pnpm&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-12E8E0?style=flat-square)](LICENSE) [![GitHub 星标数](https://img.shields.io/github/stars/kukemc/gandi3?style=flat-square&label=Stars&color=FFE600)](https://github.com/kukemc/gandi3/stargazers) [![Fork 数](https://img.shields.io/github/forks/kukemc/gandi3?style=flat-square&label=Forks&color=12E8E0)](https://github.com/kukemc/gandi3/forks) [![开放中的 Issue](https://img.shields.io/github/issues/kukemc/gandi3?style=flat-square)](https://github.com/kukemc/gandi3/issues) [![主分支 CI 状态](https://img.shields.io/github/actions/workflow/status/kukemc/gandi3/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kukemc/gandi3/actions/workflows/ci.yml) [![最新发布版本](https://img.shields.io/github/v/release/kukemc/gandi3?style=flat-square&label=release&color=646CFF)](https://github.com/kukemc/gandi3/releases/latest) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-FFE600?style=flat-square)](CONTRIBUTING.zh-CN.md)
+<br>
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black) ![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=flat-square&logo=vite&logoColor=white) ![WebGL](https://img.shields.io/badge/WebGL-2D_渲染-990000?style=flat-square&logo=webgl&logoColor=white) ![pnpm](https://img.shields.io/badge/pnpm-workspace-F69220?style=flat-square&logo=pnpm&logoColor=white)
 
-**[在线体验](https://gandi.kuke.ink/editor/)** · **[功能文档](https://gandi.kuke.ink/docs/)** · [官网](https://gandi.kuke.ink) · [参与贡献](CONTRIBUTING.zh-CN.md) · [更新日志](packages/editor/docs/CHANGELOG.md)
+**[在线体验](https://gandi.kuke.ink/editor/)** · **[功能文档](https://gandi.kuke.ink/docs/)** · [宣传片](https://www.bilibili.com/video/BV1XvyTzqEdG) · [官网](https://gandi.kuke.ink) · [参与贡献](CONTRIBUTING.zh-CN.md) · [更新日志](packages/editor/docs/CHANGELOG.md)
 
-<sub>[设计语言与多窗口](#现代设计语言与多窗口布局) · [2D 引擎](#开箱即用的-2d-游戏引擎) · [主题与插件](#自定义主题与开放插件生态) · [创作工具](#内置美术与音频创作工具) · [调试器](#深度调试工作台) · [底层性能](#编译器克隆体与底层性能优化) · [文本与 AI](#积木文本语法与-ai-协作) · [快速开始](#快速开始)</sub>
+<sub>[设计语言与多窗口](#现代设计语言与多窗口布局) · [2D 引擎](#开箱即用的-2d-游戏引擎) · [主题与插件](#自定义主题与开放插件生态) · [创作工具](#内置美术与音频创作工具) · [调试器](#深度调试工作台) · [底层性能](#编译器克隆体与底层性能优化) · [文本与 AI](#积木文本语法与-ai-协作) · [快速开始](#快速开始) · [星标走势](#星标走势)</sub>
 
 </div>
 
@@ -17,6 +19,12 @@
 **Gandi 3** 将广受欢迎的 Scratch 积木语言重构为一款**可视化 2D 游戏引擎**。你依然用熟悉的积木搭建逻辑，而围绕它展开的是一套完整的现代引擎体验：克制统一的现代设计语言、自由停靠的多窗口工作台、开箱即用的 2D 引擎管线（物理、光照、粒子、瓦片地图、动画状态机、输入系统与深度调试器），以及极高自由度的自定义主题、插件 SDK 与开放扩展生态。即便是包含数万块积木的大型作品，编辑与运行也依然流畅。
 
 原生兼容标准 Scratch `.sb3` 文件与 Gandi 2 作品，打开即可继续创作。
+
+<div align="center">
+<a href="https://www.bilibili.com/video/BV1XvyTzqEdG"><img src=".github/assets/zh/trailer.jpg" alt="观看 Gandi 3.0 宣传片（哔哩哔哩，3 分 25 秒）" width="96%"></a>
+<br>
+<sub><a href="https://www.bilibili.com/video/BV1XvyTzqEdG">在哔哩哔哩观看宣传片</a></sub>
+</div>
 
 <div align="center">
 <img src=".github/assets/zh/editor.png" alt="Gandi 3 编辑器：左侧为角色与积木栏，中间为工作区，舞台浮动于右上角" width="96%">
@@ -223,6 +231,25 @@ examples/    示例作品
 - 可以从带有 `good first issue` 标签的 Issue 开始上手。
 - 请遵守我们的 **[行为准则](CODE_OF_CONDUCT.md)**。
 - 如发现安全漏洞，请通过 **[SECURITY.md](SECURITY.md)** 私下报告，切勿直接提交公开 Issue。
+
+## 贡献者
+
+感谢每一位为 Gandi 3 贡献代码与想法的开发者！
+
+<a href="https://github.com/kukemc/gandi3/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=kukemc/gandi3" alt="Gandi 3 贡献者列表">
+</a>
+
+## 星标走势
+
+<div align="center">
+<a href="https://www.star-history.com/#kukemc/gandi3&amp;type=date&amp;legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=kukemc/gandi3&amp;type=date&amp;legend=top-left&amp;theme=dark">
+    <img src="https://api.star-history.com/chart?repos=kukemc/gandi3&amp;type=date&amp;legend=top-left" alt="Gandi 3 在 GitHub 上的累计星标数随时间变化" width="88%">
+  </picture>
+</a>
+</div>
 
 ## 特别鸣谢
 
