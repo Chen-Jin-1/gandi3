@@ -15,12 +15,12 @@ mod.savePlusDraft('song:a', {json: 'A', fileId: 'fa'});
 mod.savePlusDraft('song:b', {json: 'B', fileId: null});
 assert.equal(mod.loadPlusDraft('song:a')?.json, 'A');
 assert.equal(mod.loadPlusDraft('song:b')?.json, 'B');
-const soundKey = mod.plusSoundSessionKey('sprite', 'saved-item-id');
+const soundKey = mod.newPlusDraftKey('sprite');
+mod.bindPlusDraftToSound('sprite', 'saved-item-id', soundKey);
 mod.savePlusDraft(soundKey, {json: 'edited', fileId: 'project-file'});
 assert.deepEqual(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'saved-item-id')),
     {json: 'edited', fileId: 'project-file'});
-assert.equal(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'other-item-id')), undefined);
-assert.equal(mod.plusSoundSessionKey('sprite', null), 'target:sprite');
+assert.equal(mod.plusSoundSessionKey('sprite', 'ordinary-item-id'), undefined);
 assert.notEqual(mod.newPlusDraftKey('sprite'), mod.newPlusDraftKey('sprite'));
 
 const newKey = mod.newPlusDraftKey('sprite');
@@ -32,6 +32,6 @@ assert.equal(mod.plusSoundSessionKey('sprite', 'promoted-item'), newKey, 'promot
 mod.savePlusDraft(newKey, {json: 'new song', fileId: 'new-project'});
 assert.deepEqual(mod.loadPlusDraft(mod.plusSoundSessionKey('sprite', 'promoted-item')),
     {json: 'new song', fileId: 'new-project'});
-assert.equal(mod.loadPlusDraft(mod.plusSoundSessionKey('other-sprite', 'promoted-item')), undefined);
+assert.equal(mod.plusSoundSessionKey('other-sprite', 'promoted-item'), undefined);
 
 console.log('Gandi3 音乐编辑器 Plus 会话草稿测试通过');

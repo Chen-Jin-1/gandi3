@@ -14,7 +14,7 @@
     "build:installer": "pnpm --filter @gandi3/desktop build:installer",
     "build:desktop": "pnpm --filter @gandi3/fx build && pnpm --filter @gandi3/desktop build",
     "typecheck": "pnpm --filter @gandi3/editor typecheck && pnpm --filter @gandi3/desktop typecheck",
-    "test": "pnpm --filter @gandi3/vm test:unit && pnpm --filter @gandi3/cli test",
+    "test": "pnpm --filter @gandi3/vm test:unit && pnpm --filter @gandi3/cli test && pnpm --filter @gandi3/desktop test",
     "build:blocks": "pnpm --filter @gandi3/blocks build"
   },
   "pnpm": {

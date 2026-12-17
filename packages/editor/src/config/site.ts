@@ -11,15 +11,13 @@
  */
 
 import {clientBridge as readBridge, type GandiClientBridge} from '@/client/mode';
+import {parseExtensionServiceURLs} from '@/config/extensionServiceURLs';
 
 /** 宿主对象；不在浏览器里（测试、无头运行）时就是没有宿主。 */
 const clientBridge = (): GandiClientBridge | null =>
     typeof window === 'undefined' ? null : readBridge();
 
 const env = (value: string | undefined): string => (value ?? '').trim();
-
-const list = (value: string | undefined): string[] =>
-    env(value).split(',').map(s => s.trim()).filter(Boolean);
 
 const trimSlash = (url: string): string => url.replace(/\/+$/, '');
 
@@ -41,7 +39,7 @@ const httpUrl = (raw: string): string => {
 export const extensionServiceURLs = (): string[] => {
     const host = clientBridge()?.extensionServiceURLs;
     const fromHost = Array.isArray(host) ? host.filter((s): s is string => typeof s === 'string') : [];
-    return (fromHost.length > 0 ? fromHost : list(import.meta.env.VITE_GANDI_EXTENSION_SERVICES))
+    return (fromHost.length > 0 ? fromHost : parseExtensionServiceURLs(import.meta.env.VITE_GANDI_EXTENSION_SERVICES))
         .map(httpUrl).filter(Boolean);
 };
 

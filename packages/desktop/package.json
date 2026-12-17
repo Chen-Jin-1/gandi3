@@ -13,6 +13,7 @@
     "bundle:cli": "node scripts/bundle-cli.mjs",
     "build:installer": "node scripts/build-installer.mjs",
     "icons:generate": "node scripts/generate-icons.mjs",
+    "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri"
   },

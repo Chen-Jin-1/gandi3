@@ -9,7 +9,7 @@ name: Desktop release
 #   variables.GANDI_UPDATE_API     更新服务地址，编进客户端，比如 https://gandi.kuke.ink/api/collab。不配 = 客户端没有自动更新
 #   variables.GANDI_RELEASE_API    发版接口地址（一般和上面一样）。不配就只发 GitHub
 #   secrets.GANDI_RELEASE_TOKEN    发版令牌（服务器的 RELEASES_TOKEN）
-#   编辑器连的站点服务（可选，含义见 packages/editor/.env.example）：
+#   编辑器连的站点服务（可选，含义见 packages/editor/.env.example；VITE_GANDI_EXTENSION_SERVICES 也会编进内置打包器的运行时）：
 #   variables.VITE_GANDI_EXTENSION_SERVICES / VITE_GANDI_ASSET_HOST / VITE_GANDI_MARKETPLACE_LOOKUP /
 #   VITE_GANDI_MARKETPLACE_PAGE / VITE_GANDI_EXTENSION_DOCS / VITE_GANDI_CLI_TRUSTED_SITES /
 #   VITE_COLLAB_URL / VITE_GANDI_COLLAB_INVITE_BASE

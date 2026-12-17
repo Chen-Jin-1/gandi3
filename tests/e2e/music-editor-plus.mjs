@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
-import {launch, boot, URL} from './lib.mjs';
+import {launch, boot, loadSb3, URL} from './lib.mjs';
 
 const {browser, page} = await launch();
 try {
     await boot(page);
+    await loadSb3(page, new globalThis.URL('../../packages/vm/test/fixtures/default.sb3', import.meta.url));
+    const sampleName = await page.evaluate(() => {
+        const engine = window.__engine;
+        const sprite = engine.vm.runtime.targets.find(target => !target.isStage);
+        engine.setEditingTarget(sprite.id);
+        return sprite.sprite.sounds[0].name;
+    });
     // Warm the module before testing edits made inside the host's autosave window.
     await page.addScriptTag({url: new globalThis.URL('gandi3-music-editor-plus.js', URL).href});
     const soundButton = 'button[data-entry="sounds"][data-where="bar"]';
@@ -12,17 +19,27 @@ try {
         if (await page.$(`${soundButton}.is-on`)) await page.click(soundButton);
         await page.click(soundButton);
     }
-    const enter = async () => {
+    const addSound = async label => {
         await page.waitForSelector('.s2-sl-add button', {visible: true});
         await page.click('.s2-sl-add button');
-        const handle = await page.waitForFunction(() => [...document.querySelectorAll('.s2-sl-drop-item')]
-            .find(el => /^(新建乐曲Plus|New Song Plus)$/.test(el.textContent.trim())));
+        const handle = await page.waitForFunction(pattern => [...document.querySelectorAll('.s2-sl-drop-item')]
+            .find(el => new RegExp(pattern).test(el.textContent.trim())), {}, label.source);
         await handle.asElement().click();
+    };
+    const shapes = '.s2-float.is-shapes';
+    const enter = async () => {
+        await addSound(/^(新建乐曲Plus|New Song Plus)$/);
         await page.waitForSelector('.gmw-title', {visible: true});
+        assert.equal(await page.$(shapes), null, 'Plus hides the normal shape switcher');
     };
     const leave = async () => {
         await page.click('.s2-shell button:is([title="返回声音库"],[title="Back to sound library"])');
         await page.waitForSelector('.s2-sl-add button', {visible: true});
+    };
+    const openSound = async name => {
+        const row = await page.waitForFunction(name => [...document.querySelectorAll('.s2-sl-card, .s2-sl-row')]
+            .find(el => el.title === name), {}, name);
+        await row.asElement().click({clickCount: 2});
     };
     const oldId = await page.evaluate(() => window.__sound2.loadedId);
     await enter();
@@ -50,22 +67,37 @@ try {
         .flatMap(target => target.sprite?.sounds ?? []).find(sound => sound.id === id)?.name, newId);
     assert.ok(soundName);
     await leave();
+    // Opening the same sound can reuse the already loaded score.
+    await openSound(soundName);
+    await page.waitForSelector('.gmw-title', {visible: true});
+    assert.match(await page.$eval('.gmw-title', el => el.textContent), /Autosave regression/);
+    await leave();
     await enter();
     assert.doesNotMatch(await page.$eval('.gmw-title', el => el.textContent), /Autosave regression/);
     await leave();
-    const row = await page.waitForFunction(name => [...document.querySelectorAll('.s2-sl-card, .s2-sl-row')]
-        .find(el => el.title === name), {}, soundName);
-    await row.asElement().click({clickCount: 2});
-    const plus = '.s2-float.is-shapes button[title="Plus"]';
-    await page.waitForSelector(plus, {visible: true});
-    await page.click(plus);
+
+    // Leaving Plus must restore both normal sample views.
+    await openSound(sampleName);
+    await page.waitForSelector('.s2-wave-stage', {visible: true});
+    const spectrumTab = `${shapes} button:is([title="频谱"],[title="Spectrum"])`;
+    await page.click(spectrumTab);
+    await page.waitForSelector(`${spectrumTab}.is-on`, {visible: true});
+    await page.waitForSelector('.s2-sp', {visible: true});
+    assert.equal(await page.$('.s2-plus-workshop'), null);
+    await leave();
+
+    await addSound(/^(新建乐曲|New Song)$/);
+    const scoreTab = `${shapes} button:is([title="编曲"],[title="Arrange"])`;
+    await page.waitForSelector(scoreTab, {visible: true});
+    assert.equal(await page.$(`${shapes} button[title="Plus"]`), null);
+    assert.equal(await page.$('.s2-plus-workshop'), null);
+    await leave();
+
+    // Reopen the original draft after selecting different sound documents.
+    await openSound(soundName);
     await page.waitForSelector('.gmw-title', {visible: true});
     assert.match(await page.$eval('.gmw-title', el => el.textContent), /Autosave regression/);
-    await page.click('.s2-float.is-shapes button:is([title="波形"],[title="Waveform"])');
-    await page.waitForSelector('.s2-plus-workshop[inert]');
-    await page.click(plus);
-    await page.waitForSelector('.s2-plus-workshop.is-active:not([inert])');
-    assert.match(await page.$eval('.gmw-title', el => el.textContent), /Autosave regression/);
+    assert.equal(await page.$(shapes), null);
     // Use an actual portable project file + the real VM, then pack/reload the .sb3.
     await page.evaluate(() => {
         const {Model, Wav} = window.__GMW__;
@@ -111,7 +143,7 @@ try {
     });
     assert.deepEqual(sample, {sameBytes: true, name: 'test.wav', header: 'RIFF'});
     assert.deepEqual(page.errs, []);
-    console.log('Plus browser: autosave promotion, independent drafts and portable SB3 samples passed');
+    console.log('Plus browser: draft recovery, independent drafts, normal sound views and portable SB3 samples passed');
 } finally {
     await browser.close();
 }

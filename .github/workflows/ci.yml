@@ -47,6 +47,8 @@ jobs:
         run: pnpm --filter @kukemc/gandi-cli test
       - name: Physics regression
         run: pnpm --filter @gandi3/fx check:physics
+      - name: Desktop packager runtime
+        run: pnpm --filter @gandi3/desktop test
       - name: Runtime (packages/vm)
         # Four suites have known failures that predate the open-source release
         # (blocks_sounds, extension-owner-registration, tw_extension_manager,
