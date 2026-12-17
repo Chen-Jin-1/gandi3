@@ -3,13 +3,20 @@ import {readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, lstatSy
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import path from 'node:path';
-import {build as viteBuild} from 'vite';
+import {build as viteBuild, loadEnv} from 'vite';
 import {build as esbuild} from 'esbuild';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(scriptDir, '..');
 const repoRoot = path.resolve(desktopDir, '..', '..');
 const outDir = path.join(desktopDir, '.packager-runtime');
+const editorDir = path.join(repoRoot, 'packages/editor');
+
+// 复用编辑器构建读的同一份站点配置：进程环境变量优先，其次 packages/editor 下的
+// .env/.env.local 等（与编辑器 Vite 默认 envDir 一致）。未配置时编进运行时的就是空串。
+const editorBuildEnv = loadEnv('production', editorDir, 'VITE_');
+const extensionServicesRaw = process.env.VITE_GANDI_EXTENSION_SERVICES ??
+    editorBuildEnv.VITE_GANDI_EXTENSION_SERVICES ?? '';
 
 const desktopRequire = createRequire(path.join(desktopDir, 'package.json'));
 const runtimePkgJson = desktopRequire.resolve('@gandi-packager/gandi-runtime/package.json');
@@ -98,10 +105,12 @@ const aliases = {
     '@/vm/displayName': path.join(repoRoot, 'packages/editor/src/vm/displayName.ts'),
     '@/blocks/variables': path.join(repoRoot, 'packages/editor/src/blocks/variables.ts'),
     '@/i18n': path.join(repoRoot, 'packages/editor/src/i18n/core.ts'),
+    '@/config/extensionServiceURLs': path.join(repoRoot, 'packages/editor/src/config/extensionServiceURLs.ts'),
     '@/ui/ContextMenu': path.join(repoRoot, 'packages/editor/src/ui/ContextMenu.tsx'),
     '@/ui/toast': path.join(repoRoot, 'packages/editor/src/ui/toast.ts'),
     '@/ui/useVirtualRows': path.join(repoRoot, 'packages/editor/src/ui/useVirtualRows.ts'),
     '@/plugins/contributions': path.join(runtimePkgRoot, 'src/editor-menu-contributions.ts'),
+    '@gandi-packager/gandi-runtime/compiler': path.join(runtimePkgRoot, 'src/compiler.ts'),
     '@/dock/tearOffBridge': path.join(runtimePkgRoot, 'src/tear-off-bridge.ts'),
     'scratch-vm': path.join(repoRoot, 'packages/vm/src/index.js'),
     'hull.js': path.join(runtimePkgRoot, 'third-party/hull/hull.cjs'),
@@ -270,7 +279,10 @@ const viteOptions = () => ({
     define: {
         global: 'globalThis',
         'process.env.NODE_ENV': '"production"',
-        'process.env.DEBUG': 'false'
+        'process.env.DEBUG': 'false',
+        // 与桌面端编辑器构建共用 VITE_GANDI_EXTENSION_SERVICES；打包运行时和
+        // compiler-tool 都在构建时把它解析成官方扩展服务地址列表。
+        __GANDI_PACKAGER_EXTENSION_SERVICES_RAW__: JSON.stringify(extensionServicesRaw)
     },
     build: {
         target: 'es2020',
@@ -278,7 +290,9 @@ const viteOptions = () => ({
         emptyOutDir: true,
         minify: 'esbuild',
         lib: {
-            entry: path.join(runtimePkgRoot, 'src/default.ts'),
+            // 本地入口包一层 gandi-runtime 的默认驱动：把构建时配置的官方扩展服务地址
+            // 接到 VM 的 extensionManager 上（普通导出直接用，预编译时优先用包内资源）。
+            entry: path.join(desktopDir, 'src/packagerRuntime/player.ts'),
             name: 'Gandi3Player',
             formats: ['iife'],
             fileName: () => 'runtime.js'
@@ -304,7 +318,9 @@ if (compiledRelease) {
     const compilerOptions = viteOptions();
     compilerOptions.build.emptyOutDir = false;
     compilerOptions.build.lib = {
-        entry: path.join(runtimePkgRoot, 'src/compiler-tool.ts'),
+        // 同一份官方扩展服务接入；编译器额外拿到打包器放进包里的资源读取器，
+        // 在隔离沙箱的 beforeLoad 阶段把服务地址换成本地 blob URL。
+        entry: path.join(desktopDir, 'src/packagerRuntime/compiler.ts'),
         name: 'Gandi3Compiler',
         formats: ['iife'],
         fileName: () => 'compiler-tool.js'

@@ -10,6 +10,9 @@ import {listen} from '@tauri-apps/api/event';
 import {save as saveDialog} from '@tauri-apps/plugin-dialog';
 import type {HostBuildEvent, HostExport, HostExportFormat} from '@/client/mode';
 import type {ExportSettings} from '@/client/exportSettings';
+import {extensionServiceURLs} from '@/config/site';
+import {createOfficialExtensionServicePlugin} from './packagerRuntime/officialExtensionServicePlugin';
+import {installOfficialExtensionServiceResponder} from './packagerRuntime/officialExtensionServiceServer';
 import {t, tm} from '@/i18n';
 
 const FORMATS: HostExportFormat[] = [
@@ -170,6 +173,11 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
             });
         });
 
+        const precompileExtensionServices = precompile ? extensionServiceURLs() : [];
+        const unlistenExtensionServiceProxy = precompileExtensionServices.length > 0
+            ? installOfficialExtensionServiceResponder(precompileExtensionServices)
+            : () => {};
+
         try {
             const targets = [];
             if (isElectron) {
@@ -216,9 +224,16 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
             }
 
             const runtimeBase = new URL('/packager-runtime/', window.location.origin).href;
+            // 预编译沙箱不允许连外网：配置了官方扩展服务时，把服务脚本收集为包内资源，
+            // 让 compiler-tool 在隔离环境里也能解析/加载 moreDataTypes 这类官方扩展；
+            // 拆包服务按需加载的同源脚本块由上面装的宿主代取（见 officialExtensionServiceServer）。
+            // 普通导出不用插件，运行时直接用构建时编进去的服务地址联网加载。
             const packager = createPackager({
                 runtimes: [runtimeFromURL(runtimeBase, 'gandi3')],
-                targets
+                targets,
+                ...(precompileExtensionServices.length > 0
+                    ? {plugins: [createOfficialExtensionServicePlugin({urls: precompileExtensionServices})]}
+                    : {})
             });
 
             const forwardProgress = (event: {
@@ -417,6 +432,7 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
             });
             return {canceled: false};
         } finally {
+            unlistenExtensionServiceProxy();
             unlistenDownload();
         }
     }
