@@ -13,7 +13,9 @@
     "types": ["vite/client"],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["../editor/src/*"]
+      "@/*": ["../editor/src/*"],
+      "@gandi-packager/gandi-runtime": ["./src/packagerRuntime/gandi-runtime.d.ts"],
+      "@gandi-packager/gandi-runtime/compiler": ["./src/packagerRuntime/compiler-module.d.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

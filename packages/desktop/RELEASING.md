@@ -41,7 +41,7 @@
 | `GANDI_UPDATE_API` | variable | 编进客户端的更新服务地址。不配 = 打出来的客户端没有自动更新 |
 | `GANDI_RELEASE_API` | variable | 发版接口地址，一般和上面一样。不配就只发 GitHub |
 | `GANDI_RELEASE_TOKEN` | secret | 发版令牌（服务器上的 `RELEASES_TOKEN`） |
-| `VITE_GANDI_*`、`VITE_COLLAB_URL` | variable | 编辑器连的站点服务，可选，含义见 `packages/editor/.env.example` |
+| `VITE_GANDI_*`、`VITE_COLLAB_URL` | variable | 编辑器连的站点服务，可选，含义见 `packages/editor/.env.example`；内置打包器构建出的独立作品运行时和预编译也复用 `VITE_GANDI_EXTENSION_SERVICES` |
 
 本机手动发（比如补一个包）：
 
