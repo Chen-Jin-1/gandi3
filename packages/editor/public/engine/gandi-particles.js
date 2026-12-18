@@ -1,4 +1,4 @@
-globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-17T22:17:24.696Z';
+globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
 (() => {
   // core/src/registry.js
   var REGISTRY_KEY = Symbol.for("gandi.fx.v1");

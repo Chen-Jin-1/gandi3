@@ -1,6 +1,6 @@
 [package]
 name = "gandi3-desktop"
-version = "0.1.1"
+version = "0.1.2"
 description = "Gandi 3 Desktop Application"
 authors = ["KukeMC"]
 license = "MIT"
