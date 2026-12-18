@@ -1,4 +1,4 @@
-import {Doc, NodeId, PathNode, SceneNode, findNode, matrixTo, removeNodes, updateNode} from './doc';
+import {Doc, NodeId, PathNode, SceneNode, findNode, matrixTo, parentOf, removeNodes, updateNode} from './doc';
 import {IDENTITY, Mat, Vec, apply, applyVector, compose, cubicAt, distance, invert, vec} from './geom';
 import {Anchor, PathData, SubPath, nearestOnPath, segment} from './path';
 
@@ -289,6 +289,183 @@ export const joinEndpoints = (
         next = removeNodes(next, [to.id]);
     }
     return {doc: next, sub: at, index, facing};
+};
+
+/** 两个端点离这么近（文档单位）就当是同一个点，合成一个锚点，不再连一段零长的线。 */
+export const JOIN_SAME_POINT = 0.5;
+
+/** 选中的东西里那几条开放子路径：哪个节点、第几条。 */
+const openSubsOf = (doc: Doc, ids: NodeId[]): {id: NodeId; sub: number}[] | null => {
+    if (ids.length < 1 || ids.length > 2) {
+        return null;
+    }
+    const out: {id: NodeId; sub: number}[] = [];
+    for (const id of ids) {
+        const node = findNode(doc, id);
+        if (!node || node.kind !== 'path') {
+            return null;
+        }
+        const open = node.path.subPaths
+            .map((sub, i) => ({sub, i}))
+            .filter(({sub}) => !sub.closed && sub.anchors.length > 0);
+        // 两个图形各出一条：多出来的那条不知道该接哪一头，宁可不做。
+        if (ids.length === 2 && open.length !== 1) {
+            return null;
+        }
+        out.push(...open.map(({i}) => ({id, sub: i})));
+    }
+    return out.length === 1 || out.length === 2 ? out : null;
+};
+
+/**
+ * 「连接路径」做不做得了：选中两条开放路径（两个图形各一条，或者一个图形里的两条），
+ * 或者只选中一条开放路径（那就是把它首尾连上，Illustrator 的 Ctrl+J 也是这样）。
+ */
+export const canJoinPaths = (doc: Doc, ids: NodeId[]): boolean => openSubsOf(doc, ids) !== null;
+
+/** 两头之间那一段：端点重合就把两个点并成一个，不重合就是一段直线。 */
+const splice = (a: Anchor[], b: Anchor[]): Anchor[] => {
+    const tail = a[a.length - 1];
+    const head = b[0];
+    if (distance(tail.at, head.at) <= JOIN_SAME_POINT) {
+        // 并成一个折点：进手柄是 a 的、出手柄是 b 的，两边的曲线一点不变。
+        const merged: Anchor = {...tail, out: head.out, join: 'sharp'};
+        return [...a.slice(0, -1), merged, ...b.slice(1)];
+    }
+    /*
+     * 连一段直线。开放路径两头朝外的那根手柄本来就不画，清零之后新的那段才是直的；
+     * 端点原来是平滑点的话改成折点，免得以后拖它的手柄时另一侧跟着转。
+     */
+    return [
+        ...a.slice(0, -1), {...tail, out: vec(0, 0), join: 'sharp'},
+        {...head, in: vec(0, 0), join: 'sharp'}, ...b.slice(1)
+    ];
+};
+
+/**
+ * 连接路径：两条开放路径接成一条连续的路径；只有一条时把它首尾连上，变成闭合路径。
+ *
+ * 接哪两头：四种接法里挑离得最近的那一对（Illustrator 也是这样）。端点重合（不超过
+ * JOIN_SAME_POINT）就把两个点并成一个，不重合就连一段直线。两条的方向尽量不动：只有
+ * 头接头、尾接尾时才必须倒一条，倒的是后面那条。
+ *
+ * 结果留在**上面那个**图形里（样式、层序、名字都是它的；形状生成器合并时也是用最上层的样式），
+ * 另一个图形的点换到它的坐标系里并进来，别的子路径也跟着并进来，然后那个图形删掉；删空的组
+ * 一路往上删。拼出来的路径不再是星形，`star` 清掉。
+ */
+export const joinPaths = (doc: Doc, ids: NodeId[]): {doc: Doc; id: NodeId} | null => {
+    const subs = openSubsOf(doc, ids);
+    if (!subs) {
+        return null;
+    }
+    if (subs.length === 1) {
+        const {id, sub} = subs[0];
+        const node = findNode(doc, id) as PathNode;
+        const source = node.path.subPaths[sub];
+        if (source.anchors.length < 2) {
+            return null;
+        }
+        const first = source.anchors[0];
+        const last = source.anchors[source.anchors.length - 1];
+        let anchors: Anchor[];
+        if (distance(first.at, last.at) <= JOIN_SAME_POINT && source.anchors.length > 2) {
+            // 首尾重合：尾巴那个点并进开头，闭合段的进手柄用尾巴原来的。
+            anchors = [{...first, in: last.in, join: 'sharp'}, ...source.anchors.slice(1, -1)];
+        } else {
+            anchors = [
+                {...first, in: vec(0, 0), join: 'sharp'}, ...source.anchors.slice(1, -1),
+                {...last, out: vec(0, 0), join: 'sharp'}
+            ];
+        }
+        const subPaths = node.path.subPaths.map((s, i) => (i === sub ? {anchors, closed: true} : s));
+        return {
+            doc: updateNode(doc, id, n => (n.kind === 'path' ? {...n, path: {subPaths}, star: undefined} : n)),
+            id
+        };
+    }
+
+    // 谁在上面：按文档里的绘制顺序，后画的在上。
+    const order = new Map<NodeId, number>();
+    let seen = 0;
+    const visit = (nodes: SceneNode[]): void => {
+        for (const n of nodes) {
+            order.set(n.id, seen++);
+            if (n.kind === 'group') visit(n.children);
+        }
+    };
+    visit(doc.children);
+    const [s0, s1] = subs;
+    const topId = (order.get(s1.id) ?? 0) >= (order.get(s0.id) ?? 0) ? s1.id : s0.id;
+    const top = findNode(doc, topId) as PathNode;
+    const intoTop = invert(matrixTo(doc, topId));
+    if (!intoTop) {
+        return null;
+    }
+    /** 一条子路径，换到上面那个图形的坐标系里。 */
+    const inTop = (id: NodeId, sub: number): SubPath => {
+        const node = findNode(doc, id) as PathNode;
+        const s = node.path.subPaths[sub];
+        if (id === topId) return s;
+        const m = compose(intoTop, matrixTo(doc, id));
+        return {...s, anchors: s.anchors.map(a => carry(a, m))};
+    };
+    const a = inTop(s0.id, s0.sub);
+    const b = inTop(s1.id, s1.sub);
+
+    // 四种接法挑最近的一对：a 的哪头接 b 的哪头。
+    const endAt = (s: SubPath, end: PenEnd): Vec => s.anchors[tipIndex(s, end)].at;
+    let best: {ea: PenEnd; eb: PenEnd; d: number} | null = null;
+    for (const ea of ['end', 'start'] as PenEnd[]) {
+        for (const eb of ['start', 'end'] as PenEnd[]) {
+            const d = distance(endAt(a, ea), endAt(b, eb));
+            if (!best || d < best.d - 1e-9) best = {ea, eb, d};
+        }
+    }
+    const {ea, eb} = best!;
+    let anchors: Anchor[];
+    if (ea === 'end') {
+        anchors = splice(a.anchors, (eb === 'start' ? b : reverseSub(b)).anchors);
+    } else if (eb === 'end') {
+        // a 的开头接 b 的尾巴：b 在前，谁都不倒。
+        anchors = splice(b.anchors, a.anchors);
+    } else {
+        anchors = splice(reverseSub(b).anchors, a.anchors);
+    }
+    const joined: SubPath = {anchors, closed: false};
+
+    // 留在上面那个图形里：接好的这条放在它原来那条开放子路径的位置，其余子路径照旧。
+    const topSub = s0.id === topId ? s0.sub : s1.sub;
+    const rest: SubPath[] = [];
+    const sameNode = s0.id === s1.id;
+    top.path.subPaths.forEach((s, i) => {
+        if (i === topSub) rest.push(joined);
+        else if (!(sameNode && (i === s0.sub || i === s1.sub))) rest.push(s);
+    });
+    if (!sameNode) {
+        const otherId = s0.id === topId ? s1.id : s0.id;
+        const other = findNode(doc, otherId) as PathNode;
+        const m = compose(intoTop, matrixTo(doc, otherId));
+        other.path.subPaths.forEach((s, i) => {
+            const otherSub = s0.id === otherId ? s0.sub : s1.sub;
+            if (i !== otherSub) rest.push({...s, anchors: s.anchors.map(x => carry(x, m))});
+        });
+    }
+    let next = updateNode(doc, topId, n => (n.kind === 'path'
+        ? {...n, path: {subPaths: rest}, star: undefined}
+        : n));
+    if (!sameNode) {
+        const otherId = s0.id === topId ? s1.id : s0.id;
+        let emptied = parentOf(next, otherId);
+        next = removeNodes(next, [otherId]);
+        while (emptied) {
+            const g = findNode(next, emptied);
+            if (!g || g.kind !== 'group' || g.children.length > 0) break;
+            const up = parentOf(next, emptied);
+            next = removeNodes(next, [emptied]);
+            emptied = up;
+        }
+    }
+    return {doc: next, id: topId};
 };
 
 /**

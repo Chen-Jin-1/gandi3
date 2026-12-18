@@ -4,8 +4,9 @@ import {
     matrixTo, newId, pathNode, pathTo, removeNodes, solid, updateNode
 } from '../model/doc';
 import {
-    buildClip, buildCompound, duplicate, editFills, editStrokes, freshIds, group, hasText, nudge, releaseClip,
-    releaseCompound, reorder, stampNodes, textOnPathCmd, textToPathCmd, ungroup
+    ArrayCopy, CopiedStyle, arrayCopy, buildClip, buildCompound, copyStyleOf, duplicate, editFills, editStrokes,
+    freshIds, group, hasText, nudge, pasteStyle, releaseClip, releaseCompound, reorder, stampNodes, textOnPathCmd,
+    textToPathCmd, ungroup
 } from '../model/commands';
 import {toast} from '@/ui/toast';
 import {shouldAsk} from './bits';
@@ -51,7 +52,7 @@ import {
 import {AnchorKey, PenTarget, PenView, anchorKey} from '../render/overlay';
 import {
     Endpoint, PenEnd, PenTip, addAtTip, anchorNear, anchorPoints, backward, bendWeights, dropTip, endpointNear,
-    forward, isZero, joinEndpoints, negate, outlineNear, patchAnchor, tipIndex
+    forward, isZero, joinEndpoints, joinPaths, negate, outlineNear, patchAnchor, tipIndex
 } from '../model/penEdit';
 import {editCursor, penCursor} from './penCursor';
 import {
@@ -649,6 +650,25 @@ const containsNode = (group: SceneNode, id: NodeId): boolean => {
     return false;
 };
 
+/*
+ * 位图快照拍下那一刻节点自己的变换。
+ *
+ * 逐笔撤销栈存的是 ImageData。像素化、扩大画布这两件会换掉画布尺寸，还会改节点的变换
+ * （像素化放大每一格、扩大画布把原点挪到新加的那一圈外面），光退像素不退变换，图就缩成
+ * 一小块或者跳到别处。所以拍快照时顺手记下变换，退回去时一起还原。挂在模块上而不是
+ * 钩子里：costumeDrawingHistory 跨画板留着同一批 ImageData，变换得跟着它们走。
+ */
+const pixelFrames = new WeakMap<ImageData, Mat>();
+
+/**
+ * 「复制样式」记下的那一份。挂在模块上：换一张造型、另开一块画板也贴得上 —— 人复制样式就是为了
+ * 贴到别处去。只在这次打开编辑器期间有效，不进作品。
+ */
+const styleClipboard: {current: CopiedStyle | null} = {current: null};
+
+/** 扩大画布后任一边最多多少像素：再大浏览器的 canvas 就可能分配失败，撤销快照也吃不消。 */
+export const MAX_EXPAND = 8192;
+
 // 造型列表操作会切帧甚至卸载画板；按造型身份和资源版本保留历史，远端换图不沿用旧栈。
 const costumeDrawingHistory = new Map<string, {
     assetId: string; undo: Step[]; redo: Step[]; pixelsUndo: ImageData[]; pixelsRedo: ImageData[];
@@ -835,6 +855,8 @@ export const useEditor = (initial?: Doc) => {
     });
     /** 现在开着的是哪张造型（宿主在 reset 时告诉我们），用来判断粘贴是不是贴回原处。 */
     const sheetRef = useRef('');
+    /** 复制过样式没有：模块上那份是真的，这里只是让菜单跟着重画。 */
+    const [styleCopied, setStyleCopied] = useState(() => styleClipboard.current !== null);
     /** 正在改字的那个文字块。 */
     const [editing, setEditing] = useState<NodeId | null>(null);
     /** 矢量画笔 / 橡皮正在画的那一笔，只画在覆盖层上。 */
@@ -1161,13 +1183,28 @@ export const useEditor = (initial?: Doc) => {
     const stillThere = (now: Doc, ids: NodeId[]): NodeId[] =>
         ids.filter(id => findNode(now, id) !== null);
 
+    /** 拍一张当前位图画布的快照，连同节点此刻的变换（见 pixelFrames）。 */
+    const grabPixels = useCallback((): ImageData | null => {
+        const now = latest.current.bitmap;
+        const ctx = now?.canvas.getContext('2d', {willReadFrequently: true});
+        if (!now || !ctx) {
+            return null;
+        }
+        const snap = ctx.getImageData(0, 0, now.canvas.width, now.canvas.height);
+        const node = findNode(latest.current.doc, now.id);
+        if (node && node.kind === 'raster') {
+            pixelFrames.set(snap, node.transform);
+        }
+        return snap;
+    }, []);
+
     /** 把一张快照盖回当前位图画布,并刷新画面(不经过 touchBitmap,避免定义顺序)。 */
     const restoreBitmap = useCallback((snap: ImageData) => {
         const now = latest.current.bitmap;
         if (!now) {
             return;
         }
-        // 尺寸可能跟现在不一致(理论上像素化后已清栈,这里防一手)。
+        // 像素化、扩大画布之前拍的快照尺寸跟现在不一样：画布跟着换回去。
         if (now.canvas.width !== snap.width || now.canvas.height !== snap.height) {
             now.canvas.width = snap.width;
             now.canvas.height = snap.height;
@@ -1182,8 +1219,11 @@ export const useEditor = (initial?: Doc) => {
         // Undo/redo mutate the same canvas just like a brush stroke. Invalidate
         // reduced-zoom copies before React repaints the restored document.
         forgetMips(now.canvas);
+        const frame = pixelFrames.get(snap);
         setDocState(was => updateNode(was, now.id, node =>
-            (node.kind === 'raster' ? withPixels(node, now.canvas) : node)));
+            (node.kind === 'raster'
+                ? {...withPixels(node, now.canvas), transform: frame ?? node.transform}
+                : node)));
     }, []);
 
     /**
@@ -1262,11 +1302,9 @@ export const useEditor = (initial?: Doc) => {
         }
         // 位图模式:先逐笔退像素,退完了才轮到文档级撤销。
         if (latest.current.bitmap && bitmapUndo.current.length > 0) {
-            const now = latest.current.bitmap;
-            const ctx = now.canvas.getContext('2d', {willReadFrequently: true});
-            if (ctx) {
-                bitmapRedo.current.push(
-                    ctx.getImageData(0, 0, now.canvas.width, now.canvas.height));
+            const here = grabPixels();
+            if (here) {
+                bitmapRedo.current.push(here);
             }
             const snap = bitmapUndo.current.pop();
             if (snap) {
@@ -1296,18 +1334,16 @@ export const useEditor = (initial?: Doc) => {
         // 挑中的锚点指的是换掉之前那份文档里的点，留着会指到不存在的序号。
         setAnchors(new Set());
         restorePen(step);
-    }, [restoreBitmap, isolation]);
+    }, [restoreBitmap, grabPixels, isolation]);
 
     const redo = useCallback(() => {
         if (xform.current) {
             return;
         }
         if (latest.current.bitmap && bitmapRedo.current.length > 0) {
-            const now = latest.current.bitmap;
-            const ctx = now.canvas.getContext('2d', {willReadFrequently: true});
-            if (ctx) {
-                bitmapUndo.current.push(
-                    ctx.getImageData(0, 0, now.canvas.width, now.canvas.height));
+            const here = grabPixels();
+            if (here) {
+                bitmapUndo.current.push(here);
             }
             const snap = bitmapRedo.current.pop();
             if (snap) {
@@ -1337,26 +1373,22 @@ export const useEditor = (initial?: Doc) => {
         // 挑中的锚点指的是换掉之前那份文档里的点，留着会指到不存在的序号。
         setAnchors(new Set());
         restorePen(step);
-    }, [restoreBitmap, isolation]);
+    }, [restoreBitmap, grabPixels, isolation]);
 
     /** 一笔改像素之前拍张快照,给位图撤销栈。清空重做栈。 */
     const snapshotBitmap = useCallback(() => {
-        const now = latest.current.bitmap;
-        if (!now) {
+        const snap = grabPixels();
+        if (!snap) {
             return;
         }
-        const ctx = now.canvas.getContext('2d', {willReadFrequently: true});
-        if (!ctx) {
-            return;
-        }
-        bitmapUndo.current.push(ctx.getImageData(0, 0, now.canvas.width, now.canvas.height));
+        bitmapUndo.current.push(snap);
         // 存太多张吃内存,盖过 60 笔就丢最早的。
         if (bitmapUndo.current.length > 60) {
             bitmapUndo.current.shift();
         }
         bitmapRedo.current.length = 0;
         bumpBitmapUndo(n => n + 1);
-    }, []);
+    }, [grabPixels]);
 
     /**
      * 刚拍的那张快照没用上,扔掉。
@@ -2457,7 +2489,7 @@ export const useEditor = (initial?: Doc) => {
                     {at: aim.kind === 'free' ? aim.at : at, in: vec(0, 0), out: vec(0, 0), join: 'sharp'}
                 ], closed: false}]},
                 [],
-                latest.current.style.strokes.length
+                latest.current.style.strokes.some(s => s.width > 0)
                     ? latest.current.style.strokes
                     : [{fill: latest.current.style.fills[0] ?? solid('#000000'), width: 2, join: 'round' as const, cap: 'round' as const}]
             );
@@ -2827,7 +2859,8 @@ export const useEditor = (initial?: Doc) => {
                 shapeOf(current, {x: from.x, y: from.y, width: 0, height: 0}, from, from, sides),
                 current === 'line' ? [] : latest.current.style.fills,
                 current === 'line'
-                    ? (latest.current.style.strokes.length
+                    // 选项条把粗细拉到 0 时描边还留着（#779），直线照样要画得出来。
+                    ? (latest.current.style.strokes.some(s => s.width > 0)
                         ? latest.current.style.strokes
                         : [{fill: solid(lineColour), width: 4, cap: 'round' as const}])
                     : latest.current.style.strokes
@@ -4778,9 +4811,8 @@ export const useEditor = (initial?: Doc) => {
             if (floating.current) {
                 dropFloating();
             }
-            // 换画布尺寸了,旧的逐笔快照尺寸对不上,清掉。
-            bitmapUndo.current.length = 0;
-            bitmapRedo.current.length = 0;
+            // 跟一笔画一样进逐笔撤销：快照连着节点的变换（见 pixelFrames），退回去尺寸和大小一起回来。
+            snapshotBitmap();
             const small = pixelate(now.canvas, size);
             // 像素数变少了,但舞台上的显示大小不能变 —— 否则一改成像素画就缩成一
             // 点。用 transform 把每个像素放大回原来的尺寸补偿:新像素少、每个更大。
@@ -4792,7 +4824,57 @@ export const useEditor = (initial?: Doc) => {
                     ? {...withPixels(node, small), transform: compose(node.transform, scaling(sx, sy))}
                     : node)));
             setRegion(null);
-        }, [dropFloating]),
+        }, [dropFloating, snapshotBitmap]),
+        /**
+         * 扩大画布：四边各加多少像素，新加的是透明的。
+         *
+         * 原来的像素一格不动、在画布上也不挪位：节点的原点往外挪到新加的那一圈外面
+         * （变换里先平移 -左、-上），舞台上的图一点不跳，只是能画的地方变大了。跟一笔画一样
+         * 进逐笔撤销（快照连着变换，见 pixelFrames），退出位图模式之后整段编辑照旧算一步。
+         * 返回是否扩了：四边都是 0、或者扩完超过 MAX_EXPAND 就不做。
+         */
+        expandBitmap: useCallback((by: {top: number; right: number; bottom: number; left: number}) => {
+            const now = latest.current.bitmap;
+            if (!now) {
+                return false;
+            }
+            const side = (n: number): number => (Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
+            const top = side(by.top);
+            const right = side(by.right);
+            const bottom = side(by.bottom);
+            const left = side(by.left);
+            if (!(top || right || bottom || left)) {
+                return false;
+            }
+            const width = now.canvas.width + left + right;
+            const height = now.canvas.height + top + bottom;
+            if (width > MAX_EXPAND || height > MAX_EXPAND) {
+                return false;
+            }
+            if (xform.current) {
+                applyPixelTransform();
+            }
+            if (floating.current) {
+                dropFloating();
+            }
+            snapshotBitmap();
+            const out = document.createElement('canvas');
+            out.width = width;
+            out.height = height;
+            const ctx = out.getContext('2d', {willReadFrequently: true});
+            if (!ctx) {
+                discardSnapshot();
+                return false;
+            }
+            ctx.drawImage(now.canvas, left, top);
+            setBitmap({...now, canvas: out});
+            setDocState(was => updateNode(was, now.id, node =>
+                (node.kind === 'raster'
+                    ? {...withPixels(node, out), transform: compose(node.transform, translation(-left, -top))}
+                    : node)));
+            setRegion(null);
+            return true;
+        }, [dropFloating, snapshotBitmap, discardSnapshot]),
         /** CostumeEditor 把「读画布某点的颜色」装到这里，取色工具用。 */
         pickColour,
         /** 同上，CostumeEditor 把自己的根元素放进来；跨画板拖动要用。 */
@@ -4996,6 +5078,51 @@ export const useEditor = (initial?: Doc) => {
             const done = ungroup(now, sel);
             commit(done.doc, done.ids);
         }, [commit]),
+        /**
+         * 复制样式：记下选中的第一个图形的外观（填充、描边、不透明度、混合、效果、圆角）。
+         *
+         * 跟图形剪贴板分开记：复制样式之后照样能 Ctrl+V 粘图形，反过来也一样。只在本次会话里，
+         * 换造型、换角色都还在（跟剪贴板一样挂在模块上）。
+         */
+        copyStyle: useCallback(() => {
+            const {doc: now, selection: sel} = latest.current;
+            const node = sel.length ? findNode(now, sel[0]) : null;
+            if (!node) {
+                return;
+            }
+            styleClipboard.current = copyStyleOf(node);
+            setStyleCopied(true);
+            say(t('已复制样式'));
+        }, [say]),
+        /** 有没有复制过样式（右键菜单里「粘贴样式」可不可用）。 */
+        styleCopied,
+        /** 粘贴样式：贴到选中的每一个图形上，一步撤销。 */
+        pasteStyleSelection: useCallback(() => {
+            const {doc: now, selection: sel} = latest.current;
+            const style = styleClipboard.current;
+            if (!style || sel.length === 0) {
+                return;
+            }
+            commit(pasteStyle(now, sel, style), sel);
+        }, [commit]),
+        /** 阵列复制：排一列或排一圈，自动编组，一步撤销。见 model/commands 的 arrayCopy。 */
+        arraySelection: useCallback((spec: ArrayCopy) => {
+            const {doc: now, selection: sel} = latest.current;
+            const done = arrayCopy(now, sel, spec);
+            if (done.doc !== now) {
+                commit(done.doc, done.ids);
+            }
+        }, [commit]),
+        /** 连接路径（Ctrl+J）：两条开放路径接成一条，或者一条开放路径首尾连上。 */
+        joinSelection: useCallback(() => {
+            const {doc: now, selection: sel} = latest.current;
+            const done = joinPaths(now, sel);
+            if (!done) {
+                say(t('请选择两条开放路径'));
+                return;
+            }
+            commit(done.doc, [done.id]);
+        }, [commit, say]),
         clipSelection: useCallback(() => {
             const {doc: now, selection: sel} = latest.current;
             const done = buildClip(now, sel);

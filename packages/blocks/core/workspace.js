@@ -842,11 +842,16 @@ Blockly.Workspace.prototype.removeChangeListener = function(func) {
  * @param {!Blockly.Events.Abstract} event Event to fire.
  */
 Blockly.Workspace.prototype.fireChangeListener = function(event) {
-  if (event.recordUndo) {
+  /*
+   * 积木栏（flyout）的工作区不记：没人在积木栏里撤销，可它每次换分类、重建都在建 / 拆积木，
+   * 每条事件攥着一整棵积木的 XML。实测切一圈角色就记了四千多条。
+   */
+  if (event.recordUndo && !this.isFlyout) {
     this.undoStack_.push(event);
     this.redoStack_.length = 0;
-    if (this.undoStack_.length > this.MAX_UNDO) {
-      this.undoStack_.unshift();
+    // 上游写的是 unshift()（不带参数什么都不做），上限从来没生效过，撤销栈只涨不落。
+    while (this.undoStack_.length > this.MAX_UNDO) {
+      this.undoStack_.shift();
     }
   }
   // Copy listeners in case a listener attaches/detaches itself.

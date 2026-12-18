@@ -286,6 +286,9 @@ export const parkWorkspace = (entry: {
         drop(already);
     }
     entry.container.parentNode?.removeChild(entry.container);
+    // 标签层那张画布按工作区大小开，铺满时十来 MB，停着用不上：先还掉，取回时
+    // svgResize 会照当时的尺寸重开（见积木库 TextLayer.releaseCanvas）。
+    entry.ws.textLayer?.releaseCanvas?.();
     const blocksRef = blocksOf(entry.targetId);
     parked.set(key, {
         ...entry,

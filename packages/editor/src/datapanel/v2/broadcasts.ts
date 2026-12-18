@@ -187,8 +187,42 @@ export const barsOf = (f: Fired | undefined): number[] => {
 
 export const resetCounts = (): void => fired.clear();
 
-/** 从面板发一次广播，和「广播」积木一样。 */
+/* ---- 从面板发送时带的参数（#798） ------------------------------------------- */
+
+/*
+ * 「原版增强」里的广播积木能带参数（ARG1、ARG2…），收的那头按位置交给「当接收到」上的椭圆。
+ * 面板里每条广播记一份要带的值，只在这一次会话里（不进作品）；原版增强关着时不带。
+ */
+const argValues = new Map<string, string[]>();
+const argListeners = new Set<() => void>();
+
+/** 没记过的给同一个空数组：界面用 useSyncExternalStore 读它，每次给新数组会无限重画。 */
+const NO_ARGS: string[] = [];
+
+export const argsOf = (key: string): string[] => argValues.get(key) ?? NO_ARGS;
+
+export const setArgs = (key: string, values: string[]): void => {
+    if (values.length === 0) {
+        argValues.delete(key);
+    } else {
+        argValues.set(key, values);
+    }
+    for (const fn of [...argListeners]) {
+        fn();
+    }
+};
+
+export const onArgsChanged = (fn: () => void): (() => void) => {
+    argListeners.add(fn);
+    return () => {
+        argListeners.delete(fn);
+    };
+};
+
+/** 从面板发一次广播，和「广播」积木一样；原版增强开着时带上这条广播记着的参数。 */
 export const sendBroadcast = (name: string): void => {
     const rt = (engine.vm as Any)?.runtime;
-    rt?.startHats?.('event_whenbroadcastreceived', {BROADCAST_OPTION: name});
+    const values = rt?.enhancedBlocks ? argsOf(keyOf(name)) : [];
+    // 和积木一样：没带参数时第四个参数是 undefined，走原版那条路（见 VM 的 broadcastValues）
+    rt?.startHats?.('event_whenbroadcastreceived', {BROADCAST_OPTION: name}, null, values.length ? values.slice() : undefined);
 };

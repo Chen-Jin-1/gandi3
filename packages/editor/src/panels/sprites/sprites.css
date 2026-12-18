@@ -843,6 +843,12 @@
     background: color-mix(in srgb, var(--g-panel-head) 55%, transparent);
 }
 
+/* 收起、展开的过渡期间高度在变，不显示属性区自己的滚动条（#820） */
+.sx-inspector-body.is-moving .sx-inspector,
+.sx-inspector-body.is-collapsed .sx-inspector {
+    overflow-y: hidden;
+}
+
 .sx-inspector-inner > .sx-inspector {
     flex: 1 1 auto;
     min-height: 0;

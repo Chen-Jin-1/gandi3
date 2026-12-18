@@ -21,7 +21,9 @@ export function resolveCostume(runtime,source,current){
     const costumes=target?.getCostumes?.()||[];
     const costume=name==='current'&&!source.startsWith(PREFIX)?costumes[target.currentCostume]:
         costumes.find(c=>costumeIs(c,name))||costumes.find(c=>assetId&&(c.assetId||c.asset?.assetId)===assetId);
-    if(!costume?.asset)throw Error('找不到引用的角色或造型');
+    // 只要找到造型就算数，不要求 asset：打包运行时（packagedRuntime）装完造型就把 asset 置空省内存，
+    // 要字节的地方（image-resources）自己判断，能从皮肤取像素的（物理轮廓）照样能用
+    if(!costume)throw Error('找不到引用的角色或造型');
     return {target,costume};
 }
 export function costumeMenu(runtime){

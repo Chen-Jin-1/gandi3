@@ -112,6 +112,8 @@ export class Platformer {
                 continue;
             }
             const b = record.native;
+            // 停用的（所在场景暂停、隐藏时暂停）不动它的速度：不然暂停期间额外的下落重力照样往上累加
+            if (!b.isActive()) continue;
             s.idle += dt;
             if (s.idle > IDLE || b.getType() !== 'dynamic') {
                 this.grip(record, s, false);

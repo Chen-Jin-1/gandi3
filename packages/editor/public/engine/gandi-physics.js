@@ -1,4 +1,4 @@
-globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
+globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-17T22:19:41.287Z';
 (() => {
   var __create = Object.create;
   var __defProp = Object.defineProperty;
@@ -26,9 +26,9 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     mod2
   ));
 
-  // node_modules/.pnpm/polygon-clipping@0.15.7/node_modules/polygon-clipping/dist/polygon-clipping.umd.js
+  // ../../node_modules/.pnpm/polygon-clipping@0.15.7/node_modules/polygon-clipping/dist/polygon-clipping.umd.js
   var require_polygon_clipping_umd = __commonJS({
-    "node_modules/.pnpm/polygon-clipping@0.15.7/node_modules/polygon-clipping/dist/polygon-clipping.umd.js"(exports, module) {
+    "../../node_modules/.pnpm/polygon-clipping@0.15.7/node_modules/polygon-clipping/dist/polygon-clipping.umd.js"(exports, module) {
       (function(global, factory) {
         typeof exports === "object" && typeof module !== "undefined" ? module.exports = factory() : typeof define === "function" && define.amd ? define(factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, global.polygonClipping = factory());
       })(exports, function() {
@@ -2091,7 +2091,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   });
 
-  // packages/fx/core/src/registry.js
+  // core/src/registry.js
   var REGISTRY_KEY = Symbol.for("gandi.fx.v1");
   var ISOLATED_REGISTRY_KEY = Symbol.for("gandi.fx.v1.isolated");
   var compatible = (value) => value?.version === 1 && ["registerProvider", "getCapability", "getProviders", "subscribe", "notify"].every((key2) => typeof value[key2] === "function");
@@ -2183,7 +2183,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/core/src/host.js
+  // core/src/host.js
   var g = globalThis;
   function installEditorSide(mod2) {
     if (typeof window === "undefined") {
@@ -2471,7 +2471,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     };
   };
 
-  // packages/fx/core/src/scene-clock.js
+  // core/src/scene-clock.js
   var KEY = Symbol.for("gandi.engine.sceneClock");
   var MAX_STEP = 0.1;
   var createClock = (runtime) => {
@@ -2564,7 +2564,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return clock;
   }
 
-  // packages/fx/physics/src/tilemap-terrain.js
+  // physics/src/tilemap-terrain.js
   var surfaceOf = (target) => {
     const own = target.extensionStorage?.["gandi3.engine"]?.objects?.[""]?.data?.physics;
     const pick = (key2) => own && own[key2] !== void 0 && Number.isFinite(Number(own[key2])) ? Number(own[key2]) : null;
@@ -2701,7 +2701,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/core/src/costume-sources.js
+  // core/src/costume-sources.js
   var PREFIX = "costume-ref:";
   var costumeFullName = (c2) => c2?.folder ? `${String(c2.folder).split("/").join("//")}//${c2.name}` : c2?.name;
   var costumeIs = (c2, x2) => c2?.name === x2 || costumeFullName(c2) === x2;
@@ -2730,11 +2730,11 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     else return null;
     const costumes = target?.getCostumes?.() || [];
     const costume = name2 === "current" && !source.startsWith(PREFIX) ? costumes[target.currentCostume] : costumes.find((c2) => costumeIs(c2, name2)) || costumes.find((c2) => assetId && (c2.assetId || c2.asset?.assetId) === assetId);
-    if (!costume?.asset) throw Error("\u627E\u4E0D\u5230\u5F15\u7528\u7684\u89D2\u8272\u6216\u9020\u578B");
+    if (!costume) throw Error("\u627E\u4E0D\u5230\u5F15\u7528\u7684\u89D2\u8272\u6216\u9020\u578B");
     return { target, costume };
   }
 
-  // packages/fx/core/src/context-state.js
+  // core/src/context-state.js
   var KEY2 = Symbol.for("gandi.fx.context.v1");
   var writable = (object3, key2) => {
     for (let at2 = object3; at2; at2 = Object.getPrototypeOf(at2)) {
@@ -2931,44 +2931,49 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }) };
   }
 
-  // packages/fx/core/src/gl-state.js
-  var shadows = /* @__PURE__ */ new WeakMap();
+  // core/src/gl-state.js
+  var SHADOW = Symbol.for("gandi.fx.glShadow.v1");
   function glShadow(gl) {
-    let s2 = shadows.get(gl);
-    if (s2) return s2;
-    const get2 = (p) => gl.getParameter(p);
-    s2 = {
-      srcRGB: get2(gl.BLEND_SRC_RGB),
-      dstRGB: get2(gl.BLEND_DST_RGB),
-      srcAlpha: get2(gl.BLEND_SRC_ALPHA),
-      dstAlpha: get2(gl.BLEND_DST_ALPHA),
-      eqRGB: get2(gl.BLEND_EQUATION_RGB),
-      eqAlpha: get2(gl.BLEND_EQUATION_ALPHA),
-      mask: get2(gl.COLOR_WRITEMASK),
-      clear: get2(gl.COLOR_CLEAR_VALUE)
-    };
-    shadows.set(gl, s2);
-    const hook = (name2, note) => {
-      const original = gl[name2];
-      if (typeof original !== "function") return;
-      gl[name2] = function(...args) {
-        note(...args);
-        return original.apply(this, args);
+    let entry = gl[SHADOW];
+    if (!entry) {
+      entry = { state: null };
+      Object.defineProperty(gl, SHADOW, { value: entry });
+      const hook = (name2, note) => {
+        const original = gl[name2];
+        if (typeof original !== "function") return;
+        gl[name2] = function(...args) {
+          if (entry.state) note(entry.state, ...args);
+          return original.apply(this, args);
+        };
       };
-    };
-    const live = () => shadows.get(gl) || s2;
-    hook("blendFunc", (src, dst) => Object.assign(live(), { srcRGB: src, dstRGB: dst, srcAlpha: src, dstAlpha: dst }));
-    hook("blendFuncSeparate", (srcRGB, dstRGB, srcAlpha, dstAlpha) => Object.assign(live(), { srcRGB, dstRGB, srcAlpha, dstAlpha }));
-    hook("blendEquation", (eq) => Object.assign(live(), { eqRGB: eq, eqAlpha: eq }));
-    hook("blendEquationSeparate", (eqRGB, eqAlpha) => Object.assign(live(), { eqRGB, eqAlpha }));
-    hook("colorMask", (r, g2, b2, a2) => {
-      live().mask = [r, g2, b2, a2];
-    });
-    hook("clearColor", (r, g2, b2, a2) => {
-      live().clear = [r, g2, b2, a2];
-    });
-    gl.canvas?.addEventListener?.("webglcontextlost", () => shadows.delete(gl), { once: true });
-    return s2;
+      hook("blendFunc", (s2, src, dst) => Object.assign(s2, { srcRGB: src, dstRGB: dst, srcAlpha: src, dstAlpha: dst }));
+      hook("blendFuncSeparate", (s2, srcRGB, dstRGB, srcAlpha, dstAlpha) => Object.assign(s2, { srcRGB, dstRGB, srcAlpha, dstAlpha }));
+      hook("blendEquation", (s2, eq) => Object.assign(s2, { eqRGB: eq, eqAlpha: eq }));
+      hook("blendEquationSeparate", (s2, eqRGB, eqAlpha) => Object.assign(s2, { eqRGB, eqAlpha }));
+      hook("colorMask", (s2, r, g2, b2, a2) => {
+        s2.mask = [r, g2, b2, a2];
+      });
+      hook("clearColor", (s2, r, g2, b2, a2) => {
+        s2.clear = [r, g2, b2, a2];
+      });
+      gl.canvas?.addEventListener?.("webglcontextlost", () => {
+        entry.state = null;
+      });
+    }
+    if (!entry.state) {
+      const get2 = (p) => gl.getParameter(p);
+      entry.state = {
+        srcRGB: get2(gl.BLEND_SRC_RGB),
+        dstRGB: get2(gl.BLEND_DST_RGB),
+        srcAlpha: get2(gl.BLEND_SRC_ALPHA),
+        dstAlpha: get2(gl.BLEND_DST_ALPHA),
+        eqRGB: get2(gl.BLEND_EQUATION_RGB),
+        eqAlpha: get2(gl.BLEND_EQUATION_ALPHA),
+        mask: get2(gl.COLOR_WRITEMASK),
+        clear: get2(gl.COLOR_CLEAR_VALUE)
+      };
+    }
+    return entry.state;
   }
   var FLOAT_CACHE = Symbol.for("gandi.fx.framebufferFloat.v1");
   function drawFramebufferIsFloat(gl, framebuffer = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)) {
@@ -3090,7 +3095,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   }
 
-  // packages/fx/core/src/image-resources.js
+  // core/src/image-resources.js
   function getImageResources(runtime) {
     const registry = getRegistry(runtime);
     if (registry.imageResources?.version >= 4) return registry.imageResources;
@@ -3250,10 +3255,10 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return manager;
   }
 
-  // packages/fx/physics/src/id.js
+  // physics/src/id.js
   var ID = "gandiPhysics";
 
-  // packages/fx/physics/src/target-reference.js
+  // physics/src/target-reference.js
   var KEY3 = ID;
   var issued = /* @__PURE__ */ new WeakMap();
   var valid = (id) => typeof id === "string" && /^[A-Za-z0-9:_-]{1,128}$/.test(id);
@@ -3323,7 +3328,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     );
   }
 
-  // packages/fx/physics/src/config.js
+  // physics/src/config.js
   var NAME = "Gandi \u7269\u7406\u7CFB\u7EDF";
   var BUILD = 38;
   var VERSION = 2;
@@ -3586,7 +3591,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return result;
   };
 
-  // node_modules/.pnpm/earcut@3.2.3/node_modules/earcut/src/earcut.js
+  // ../../node_modules/.pnpm/earcut@3.2.3/node_modules/earcut/src/earcut.js
   var steiners = /* @__PURE__ */ new Set();
   var filteredOut = false;
   function earcut(data2, holeIndices, dim = 2) {
@@ -4094,10 +4099,10 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return sum;
   }
 
-  // packages/fx/physics/src/geometry.js
+  // physics/src/geometry.js
   var import_polygon_clipping = __toESM(require_polygon_clipping_umd(), 1);
 
-  // node_modules/.pnpm/planck@1.5.0_stage-js@1.0.2/node_modules/planck/dist/planck.mjs
+  // ../../node_modules/.pnpm/planck@1.5.0_stage-js@1.0.2/node_modules/planck/dist/planck.mjs
   var extendStatics = function(d2, b2) {
     extendStatics = Object.setPrototypeOf || { __proto__: [] } instanceof Array && function(d3, b3) {
       d3.__proto__ = b3;
@@ -15756,7 +15761,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }()
   );
 
-  // packages/fx/physics/src/geometry.js
+  // physics/src/geometry.js
   var MAX_POLYGON_VERTICES = 8;
   var WELD = 0.5;
   var MIN_AREA = WELD * WELD;
@@ -16167,7 +16172,23 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   }
 
-  // packages/fx/physics/src/shape-cache.js
+  // physics/src/shape-cache.js
+  var skinReady = (skin) => new Promise((resolve) => {
+    let timer = null;
+    const done = () => {
+      clearTimeout(timer);
+      skin.off?.("WasAltered", check);
+      resolve();
+    };
+    const check = () => {
+      skin.updateSilhouette?.();
+      if (skin._silhouette?._colorData) done();
+    };
+    if (typeof skin.on !== "function") return resolve();
+    skin.on("WasAltered", check);
+    timer = setTimeout(done, 1e4);
+    check();
+  });
   var ShapeCache = class {
     constructor(runtime) {
       this.runtime = runtime;
@@ -16222,6 +16243,8 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
         let pixels, resource, images;
         try {
           skin?.updateSilhouette?.();
+          if (!costume.asset && skin && !skin._silhouette?._colorData) await skinReady(skin);
+          if (this.disposed) throw Error("\u78B0\u649E\u8F6E\u5ED3\u8BF7\u6C42\u5DF2\u53D6\u6D88");
           const silhouette = skin?._silhouette;
           if (silhouette?._colorData && silhouette._width > 0)
             pixels = { data: silhouette._colorData, width: silhouette._width, height: silhouette._height };
@@ -16275,7 +16298,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/point-pool.js
+  // physics/src/point-pool.js
   var FLOAT_FIELDS = [
     "x",
     "y",
@@ -16500,7 +16523,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/liquid-queries.js
+  // physics/src/liquid-queries.js
   var EMPTY2 = Object.freeze({ ratio: 0, samples: 0, iterations: 0, residual: 0, estimated: true });
   var finite2 = (value, label) => {
     const n2 = Number(value);
@@ -16686,7 +16709,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/liquid-events.js
+  // physics/src/liquid-events.js
   var ANY = "_any_";
   var LiquidEvents = class {
     constructor(controller) {
@@ -16823,7 +16846,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/fields.js
+  // physics/src/fields.js
   var kinds = ["force", "attract", "repel", "vortex", "damping"];
   var fieldTargetKeys = ["affectRigid", "affectSoft", "affectGranular", "affectFluid"];
   function normalizeField(v3 = {}) {
@@ -16983,7 +17006,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/point-grain-contacts.js
+  // physics/src/point-grain-contacts.js
   var GrainContacts = class {
     constructor(maximum = 8e4) {
       this.maximum = maximum;
@@ -17057,7 +17080,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/point-contacts.js
+  // physics/src/point-contacts.js
   var PointContacts = class {
     constructor(system) {
       this.system = system;
@@ -17236,7 +17259,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/point-collision.js
+  // physics/src/point-collision.js
   var closest = (x2, y, a2, b2) => {
     const dx = b2.x - a2.x, dy = b2.y - a2.y, t = Math.max(0, Math.min(1, ((x2 - a2.x) * dx + (y - a2.y) * dy) / (dx * dx + dy * dy || 1)));
     return [a2.x + t * dx, a2.y + t * dy];
@@ -17643,7 +17666,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   }
 
-  // packages/fx/physics/src/point-initial-density.js
+  // physics/src/point-initial-density.js
   var InitialDensity = class {
     constructor(system) {
       this.system = system;
@@ -17845,7 +17868,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/moving-fixtures.js
+  // physics/src/moving-fixtures.js
   var capture = (body) => {
     const p = body.getWorldCenter(), local = body.getLocalCenter();
     return {
@@ -18045,7 +18068,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/point-system.js
+  // physics/src/point-system.js
   var SMOOTHING = 2.2;
   function latticeDensity(spacing, mass) {
     const h = spacing * SMOOTHING, reach = Math.ceil(SMOOTHING);
@@ -19057,7 +19080,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/particle-config.js
+  // physics/src/particle-config.js
   var choice = (value, values, fallback) => {
     if (value === void 0) return fallback;
     if (!values.includes(value)) throw Error("\u7C92\u5B50\u8054\u52A8\u7269\u7406\u9009\u9879\u65E0\u6548\uFF1A" + value);
@@ -19160,7 +19183,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return patch;
   }
 
-  // packages/fx/physics/src/rope-config.js
+  // physics/src/rope-config.js
   var finite3 = (v3, key2, min, max) => {
     if (typeof v3 !== "number" || !Number.isFinite(v3) || v3 < min || v3 > max) throw Error("\u8F6F\u7EF3\u5916\u89C2\u53C2\u6570\u65E0\u6548\uFF1A" + key2);
     return v3;
@@ -19204,7 +19227,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     };
   }
 
-  // packages/fx/physics/src/soft-config.js
+  // physics/src/soft-config.js
   var SOFT_LIMITS = { bodies: 128, nodes: 4096, constraints: 5e4 };
   var finite4 = (value, label, min = -1e7, max = 1e7) => {
     if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max)
@@ -19439,7 +19462,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return { nodes, triangles, bends };
   }
 
-  // packages/fx/physics/src/schema.js
+  // physics/src/schema.js
   var labels = {
     id: "ID",
     name: "\u540D\u79F0",
@@ -19815,7 +19838,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return patch;
   }
 
-  // packages/fx/physics/src/point-groups.js
+  // physics/src/point-groups.js
   var finite5 = (v3, label) => {
     const n2 = Number(v3);
     if (v3 === "" || !Number.isFinite(n2)) throw Error(label + "\u9700\u8981\u6709\u9650\u6570\u503C");
@@ -19954,7 +19977,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/core/src/draw-bridge.js
+  // core/src/draw-bridge.js
   var BRIDGE = Symbol.for("gandi.fx.draw.v1");
   var replaceable = (object3, key2) => {
     for (let at2 = object3; at2; at2 = Object.getPrototypeOf(at2)) {
@@ -20110,7 +20133,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return addNativeDraw(bridge, renderer);
   }
 
-  // packages/fx/core/src/script/coordinates.js
+  // core/src/script/coordinates.js
   function screenWorldMatrix(renderer, out = new Float64Array(6)) {
     const p = renderer?._projection, [w, h] = renderer?._nativeSize || [];
     if (!p || !(w > 0 && h > 0)) return null;
@@ -20144,7 +20167,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     return out;
   }
 
-  // packages/fx/physics/src/point-surface.js
+  // physics/src/point-surface.js
   var smooth = (a2, b2, x2) => {
     const t = Math.max(0, Math.min(1, (x2 - a2) / (b2 - a2)));
     return t * t * (3 - 2 * t);
@@ -20326,7 +20349,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-14T21:08:21.769Z';
     }
   };
 
-  // packages/fx/physics/src/point-renderer.js
+  // physics/src/point-renderer.js
   var VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec2 quad;layout(location=1) in vec3 point;
@@ -20794,7 +20817,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/soft-image-sampling.js
+  // physics/src/soft-image-sampling.js
   var SoftImageSampling = class {
     constructor(skin) {
       this.source = skin;
@@ -20831,7 +20854,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/soft-sampling.js
+  // physics/src/soft-sampling.js
   var KEY4 = Symbol.for("gandi.physics.meshSampling.v1");
   function registerMeshSampler(drawable, callback) {
     const ctor = drawable.constructor;
@@ -21028,7 +21051,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/soft-normal-math.js
+  // physics/src/soft-normal-math.js
   function triangleTangents(ax, ay, bx, by, cx, cy, uvA, uvB, uvC) {
     const u1 = uvB[0] - uvA[0], v13 = uvB[1] - uvA[1], u2 = uvC[0] - uvA[0], v22 = uvC[1] - uvA[1], det = u1 * v22 - u2 * v13;
     if (Math.abs(det) < 1e-12) return [0, 0, 0, 0];
@@ -21062,7 +21085,7 @@ void main(){
     return out;
   }
 
-  // packages/fx/physics/src/soft-normals.js
+  // physics/src/soft-normals.js
   var SoftNormals = class {
     constructor(entry) {
       this.entry = entry;
@@ -21149,7 +21172,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/soft-native-draw.js
+  // physics/src/soft-native-draw.js
   function registerNativeMesh(renderer, bridge, id, callback) {
     if (!bridge.physicsNativeDraw) {
       const entries2 = /* @__PURE__ */ new Map(), original = renderer._drawThese;
@@ -21190,7 +21213,7 @@ void main(){
     };
   }
 
-  // packages/fx/core/src/normal-surface.js
+  // core/src/normal-surface.js
   var KEY5 = Symbol.for("gandi.fx.normalSurface.v1");
   var normalSurfaceFor = (drawable) => drawable?.[KEY5]?.version === 1 ? drawable[KEY5] : null;
   function registerNormalSurface(drawable, provider) {
@@ -21201,7 +21224,7 @@ void main(){
     };
   }
 
-  // packages/fx/physics/src/soft-shader.js
+  // physics/src/soft-shader.js
   function opticalMeshShader(gl, source) {
     let vertex2, fragment3;
     for (const shader of gl.getAttachedShaders(source.program) || []) {
@@ -21299,7 +21322,7 @@ void main(){
     }
   }
 
-  // packages/fx/physics/src/soft-renderer.js
+  // physics/src/soft-renderer.js
   var identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   var writable2 = (object3, key2) => {
     for (let at2 = object3; at2; at2 = Object.getPrototypeOf(at2)) {
@@ -21723,7 +21746,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/soft-conforming.js
+  // physics/src/soft-conforming.js
   var key = (a2, b2) => a2 < b2 ? a2 + ":" + b2 : b2 + ":" + a2;
   function conformTriangulation(nodes, triangles) {
     const edges = /* @__PURE__ */ new Map();
@@ -21797,7 +21820,7 @@ void main(){
     return { triangles: result, splitEdges: splits.size, visits };
   }
 
-  // packages/fx/physics/src/soft-mesh.js
+  // physics/src/soft-mesh.js
   var edgeKey = (a2, b2) => a2 < b2 ? a2 + ":" + b2 : b2 + ":" + a2;
   function contourMesh(contours, { spacing = 20, uvBounds } = {}) {
     if (!Array.isArray(contours) || !contours.length || !Number.isFinite(spacing) || spacing < 1e-3 || spacing > 1e6)
@@ -21916,7 +21939,7 @@ void main(){
     return { ...validateSoftMesh({ nodes, triangles, bends }), uvBounds: { ...extent } };
   }
 
-  // packages/fx/physics/src/soft-transform.js
+  // physics/src/soft-transform.js
   function softTargetPose(target) {
     const rendered = target._getRenderedDirectionAndScale?.(), scale = rendered?.scale || target._size2d || [target.size ?? 100, target.size ?? 100];
     return {
@@ -22036,7 +22059,7 @@ void main(){
     return { ...pose2, x: px - c2 * qx + s2 * qy, y: py - s2 * qx - c2 * qy, direction: 90 - angle * 180 / Math.PI };
   }
 
-  // packages/fx/physics/src/soft-binding.js
+  // physics/src/soft-binding.js
   var number2 = (value, key2, min = -1e7, max = 1e7) => {
     if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max)
       throw Error("\u8F6F\u4F53\u7ED1\u5B9A\u53C2\u6570\u65E0\u6548\uFF1A" + key2);
@@ -22136,7 +22159,7 @@ void main(){
     return b2;
   }
 
-  // packages/fx/physics/src/target-camera.js
+  // physics/src/target-camera.js
   function targetSpace(runtime, target) {
     const drawable = runtime.renderer?._allDrawables?.[target.drawableID];
     return drawable?.customizedProjection ? "screen" : "world";
@@ -22147,7 +22170,7 @@ void main(){
     return actual === expected ? "" : `\u201C${entry.record.config.name}\u201D${actual === "screen" ? "\u4E0D\u8DDF\u968F G \u76F8\u673A\uFF0C\u9700\u8981\u5C4F\u5E55\u7269\u7406\u4E16\u754C" : "\u8DDF\u968F G \u76F8\u673A\uFF0C\u9700\u8981\u573A\u666F\u7269\u7406\u4E16\u754C"}\uFF1B\u5F53\u524D\u4E16\u754C\u4E3A${expected === "screen" ? "\u5C4F\u5E55" : "\u573A\u666F"}\u5750\u6807`;
   };
 
-  // packages/fx/physics/src/soft-targets.js
+  // physics/src/soft-targets.js
   var writable3 = (object3, key2) => {
     for (let at2 = object3; at2; at2 = Object.getPrototypeOf(at2)) {
       const d2 = Object.getOwnPropertyDescriptor(at2, key2);
@@ -22855,7 +22878,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/rope-geometry.js
+  // physics/src/rope-geometry.js
   var RopeGeometry = class {
     constructor(world, record) {
       this.world = world;
@@ -22984,7 +23007,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/rope-renderer.js
+  // physics/src/rope-renderer.js
   var RopeRenderer = class {
     constructor(controller) {
       this.controller = controller;
@@ -23209,7 +23232,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/ropes.js
+  // physics/src/ropes.js
   var SoftRopes = class {
     constructor(controller) {
       this.controller = controller;
@@ -23408,7 +23431,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/soft-nodes.js
+  // physics/src/soft-nodes.js
   var finite6 = (v3, label, low = -1e7, high = 1e7) => {
     if (typeof v3 !== "number" || !Number.isFinite(v3) || v3 < low || v3 > high) throw Error("\u8F6F\u4F53\u8282\u70B9\u53C2\u6570\u65E0\u6548\uFF1A" + label);
     return v3;
@@ -23777,7 +23800,7 @@ void main(){
     }
   };
 
-  // packages/fx/core/src/snapshot-data.js
+  // core/src/snapshot-data.js
   var MAX_BYTES = 16 * 1024 * 1024;
   var MAX_NODES = 75e4;
   function copyRuntimeSnapshot(input2) {
@@ -23839,7 +23862,7 @@ void main(){
     return visit(input2, 0);
   }
 
-  // packages/fx/physics/src/particle-checkpoint.js
+  // physics/src/particle-checkpoint.js
   var fields = ["x", "y", "px", "py", "vx", "vy", "mass", "radius", "age", "life"];
   var finite7 = (v3, label, min = -1e9, max = 1e9) => {
     if (typeof v3 !== "number" || !Number.isFinite(v3) || v3 < min || v3 > max) throw Error("\u8054\u52A8\u5B58\u6863\u6570\u503C\u65E0\u6548\uFF1A" + label);
@@ -23973,7 +23996,7 @@ void main(){
       }
   }
 
-  // packages/fx/physics/src/particle-coupling.js
+  // physics/src/particle-coupling.js
   var inverse = (m, x2, y, vector2 = false) => {
     const det = m[0] * m[3] - m[1] * m[2];
     if (!vector2) {
@@ -24583,7 +24606,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/drag.js
+  // physics/src/drag.js
   var REACH = 12;
   var GRIP = 14;
   var MAX_STEP2 = 10;
@@ -24749,7 +24772,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/platformer.js
+  // physics/src/platformer.js
   var PLATFORMER_DEFAULTS = {
     maxSpeed: 240,
     // 最高走速（舞台单位/秒）
@@ -24866,6 +24889,7 @@ void main(){
           continue;
         }
         const b2 = record.native;
+        if (!b2.isActive()) continue;
         s2.idle += dt;
         if (s2.idle > IDLE || b2.getType() !== "dynamic") {
           this.grip(record, s2, false);
@@ -24910,7 +24934,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/soft-contact-geometry.js
+  // physics/src/soft-contact-geometry.js
   var cross2 = (ax, ay, bx, by) => ax * by - ay * bx;
   var clamp01 = (t) => Math.max(0, Math.min(1, t));
   function closestSegment(x2, y, ax, ay, bx, by) {
@@ -25092,7 +25116,7 @@ void main(){
     };
   }
 
-  // packages/fx/physics/src/swept-radius.js
+  // physics/src/swept-radius.js
   var evaluate = (p, t) => {
     let v3 = 0;
     for (let i = p.length - 1; i >= 0; i--) v3 = v3 * t + p[i];
@@ -25216,7 +25240,7 @@ void main(){
     return null;
   }
 
-  // packages/fx/physics/src/soft-constraints.js
+  // physics/src/soft-constraints.js
   var wrap = (x2) => Math.atan2(Math.sin(x2), Math.cos(x2));
   function solveStretch(p, a2, b2, c2, dt) {
     const dx = p.x[a2] - p.x[b2], dy = p.y[a2] - p.y[b2], length = Math.hypot(dx, dy), nx = length > 1e-9 ? dx / length : c2.nx, ny = length > 1e-9 ? dy / length : c2.ny;
@@ -25275,7 +25299,7 @@ void main(){
     if (!pushes) flushBodyPushes(own, dt);
   }
 
-  // packages/fx/physics/src/soft-contacts.js
+  // physics/src/soft-contacts.js
   var pointBounds = (p, i) => ({
     left: Math.min(p.x[i], p.px[i]) - p.radius[i],
     right: Math.max(p.x[i], p.px[i]) + p.radius[i],
@@ -26057,7 +26081,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/soft-tear.js
+  // physics/src/soft-tear.js
   var edgeKey2 = (a2, b2) => Math.min(a2, b2) + ":" + Math.max(a2, b2);
   var faceArea = (nodes, [a2, b2, c2]) => Math.abs(
     (nodes[b2].x - nodes[a2].x) * (nodes[c2].y - nodes[a2].y) - (nodes[b2].y - nodes[a2].y) * (nodes[c2].x - nodes[a2].x)
@@ -26201,7 +26225,7 @@ void main(){
     return { edges, areas, bends, adjacent, count: mesh.edges.length + mesh.triangles.length + mesh.bends.length };
   }
 
-  // packages/fx/physics/src/soft-system.js
+  // physics/src/soft-system.js
   var nodeState = (node, defaults) => {
     if (!node || typeof node !== "object" || node.x === void 0 || node.y === void 0)
       throw Error("\u8F6F\u4F53\u8282\u70B9\u72B6\u6001\u65E0\u6548");
@@ -26948,7 +26972,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/event-queue.js
+  // physics/src/event-queue.js
   var EventQueue = class {
     constructor(capacity = 2048) {
       this.capacity = capacity;
@@ -26983,7 +27007,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/world.js
+  // physics/src/world.js
   var vector = (x2, y) => Vec2(x2 / UNIT_SCALE, y / UNIT_SCALE);
   var pairKey = (a2, b2) => JSON.stringify(a2 < b2 ? [a2, b2] : [b2, a2]);
   var contactKey2 = (a2, b2) => a2 < b2 ? a2 + "\0" + b2 : b2 + "\0" + a2;
@@ -28444,7 +28468,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/characters.js
+  // physics/src/characters.js
   var CHARACTER_DEFAULTS = {
     mode: "auto",
     // auto 跟着世界的视角 / platformer 平台跳跃 / topdown 俯视角 / grid 按格子走
@@ -29403,7 +29427,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/water-flow.js
+  // physics/src/water-flow.js
   var FLOW_MAX_CELLS = 4e4;
   var MAX_MASS = 1;
   var COMPRESS = 0.05;
@@ -29665,7 +29689,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/water.js
+  // physics/src/water.js
   var WATER_CELL = 4;
   var WATER_COLUMNS = 1024;
   var TENSION = 4;
@@ -30046,7 +30070,7 @@ void main(){
     }
   };
 
-  // packages/fx/core/src/shader-check.js
+  // core/src/shader-check.js
   var SHADER_LIMIT = 8192;
   var FOR_OK = /^for\s*\(\s*int\s+([A-Za-z_]\w*)\s*=\s*-?\d+\s*;\s*\1\s*(<|<=)\s*(\d+)\s*;\s*(?:\1\s*\+\+|\+\+\s*\1|\1\s*\+=\s*[1-9]\d*)\s*\)/;
   var lintUserShader = (code, entry, entryText) => {
@@ -30148,7 +30172,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/water-renderer.js
+  // physics/src/water-renderer.js
   var VS2 = `#version 300 es
 precision highp float;
 layout(location=0) in vec2 quad;
@@ -30731,7 +30755,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/prewarm.js
+  // physics/src/prewarm.js
   var WorldPrewarm = class {
     constructor(controller) {
       this.controller = controller;
@@ -30895,7 +30919,7 @@ void main(){
     }
   };
 
-  // node_modules/.pnpm/acorn@8.18.0/node_modules/acorn/dist/acorn.mjs
+  // ../../node_modules/.pnpm/acorn@8.18.0/node_modules/acorn/dist/acorn.mjs
   var astralIdentifierCodes = [509, 0, 227, 0, 150, 4, 294, 9, 1368, 2, 2, 1, 6, 3, 41, 2, 5, 0, 166, 1, 574, 3, 9, 9, 7, 9, 32, 4, 318, 1, 78, 5, 71, 10, 50, 3, 123, 2, 54, 14, 32, 10, 3, 1, 11, 3, 46, 10, 8, 0, 46, 9, 7, 2, 37, 13, 2, 9, 6, 1, 45, 0, 13, 2, 49, 13, 9, 3, 2, 11, 83, 11, 7, 0, 3, 0, 158, 11, 6, 9, 7, 3, 56, 1, 2, 6, 3, 1, 3, 2, 10, 0, 11, 1, 3, 6, 4, 4, 68, 8, 2, 0, 3, 0, 2, 3, 2, 4, 2, 0, 15, 1, 83, 17, 10, 9, 5, 0, 82, 19, 13, 9, 214, 6, 3, 8, 28, 1, 83, 16, 16, 9, 82, 12, 9, 9, 7, 19, 58, 14, 5, 9, 243, 14, 166, 9, 71, 5, 2, 1, 3, 3, 2, 0, 2, 1, 13, 9, 120, 6, 3, 6, 4, 0, 29, 9, 41, 6, 2, 3, 9, 0, 10, 10, 47, 15, 199, 7, 137, 9, 54, 7, 2, 7, 17, 9, 57, 21, 2, 13, 123, 5, 4, 0, 2, 1, 2, 6, 2, 0, 9, 9, 49, 4, 2, 1, 2, 4, 9, 9, 55, 9, 266, 3, 10, 1, 2, 0, 49, 6, 4, 4, 14, 10, 5350, 0, 7, 14, 11465, 27, 2343, 9, 87, 9, 39, 4, 60, 6, 26, 9, 535, 9, 470, 0, 2, 54, 8, 3, 82, 0, 12, 1, 19628, 1, 4178, 9, 519, 45, 3, 22, 543, 4, 4, 5, 9, 7, 3, 6, 31, 3, 149, 2, 1418, 49, 513, 54, 5, 49, 9, 0, 15, 0, 23, 4, 2, 14, 1361, 6, 2, 16, 3, 6, 2, 1, 2, 4, 101, 0, 161, 6, 10, 9, 357, 0, 62, 13, 499, 13, 245, 1, 2, 9, 233, 0, 3, 0, 8, 1, 6, 0, 475, 6, 110, 6, 6, 9, 4759, 9, 787719, 239];
   var astralIdentifierStartCodes = [0, 11, 2, 25, 2, 18, 2, 1, 2, 14, 3, 13, 35, 122, 70, 52, 268, 28, 4, 48, 48, 31, 14, 29, 6, 37, 11, 29, 3, 35, 5, 7, 2, 4, 43, 157, 19, 35, 5, 35, 5, 39, 9, 51, 13, 10, 2, 14, 2, 6, 2, 1, 2, 10, 2, 14, 2, 6, 2, 1, 4, 51, 13, 310, 10, 21, 11, 7, 25, 5, 2, 41, 2, 8, 70, 5, 3, 0, 2, 43, 2, 1, 4, 0, 3, 22, 11, 22, 10, 30, 66, 18, 2, 1, 11, 21, 11, 25, 7, 25, 39, 55, 7, 1, 65, 0, 16, 3, 2, 2, 2, 28, 43, 28, 4, 28, 36, 7, 2, 27, 28, 53, 11, 21, 11, 18, 14, 17, 111, 72, 56, 50, 14, 50, 14, 35, 39, 27, 10, 22, 251, 41, 7, 1, 17, 5, 57, 28, 11, 0, 9, 21, 43, 17, 47, 20, 28, 22, 13, 52, 58, 1, 3, 0, 14, 44, 33, 24, 27, 35, 30, 0, 3, 0, 9, 34, 4, 0, 13, 47, 15, 3, 22, 0, 2, 0, 36, 17, 2, 24, 20, 1, 64, 6, 2, 0, 2, 3, 2, 14, 2, 9, 8, 46, 39, 7, 3, 1, 3, 21, 2, 6, 2, 1, 2, 4, 4, 0, 19, 0, 13, 4, 31, 9, 2, 0, 3, 0, 2, 37, 2, 0, 26, 0, 2, 0, 45, 52, 19, 3, 21, 2, 31, 47, 21, 1, 2, 0, 185, 46, 42, 3, 37, 47, 21, 0, 60, 42, 14, 0, 72, 26, 38, 6, 186, 43, 117, 63, 32, 7, 3, 0, 3, 7, 2, 1, 2, 23, 16, 0, 2, 0, 95, 7, 3, 38, 17, 0, 2, 0, 29, 0, 11, 39, 8, 0, 22, 0, 12, 45, 20, 0, 19, 72, 200, 32, 32, 8, 2, 36, 18, 0, 50, 29, 113, 6, 2, 1, 2, 37, 22, 0, 26, 5, 2, 1, 2, 31, 15, 0, 24, 43, 261, 18, 16, 0, 2, 12, 2, 33, 125, 0, 80, 921, 103, 110, 18, 195, 2637, 96, 16, 1071, 18, 5, 26, 3994, 6, 582, 6842, 29, 1763, 568, 8, 30, 18, 78, 18, 29, 19, 47, 17, 3, 32, 20, 6, 18, 433, 44, 212, 63, 33, 24, 3, 24, 45, 74, 6, 0, 67, 12, 65, 1, 2, 0, 15, 4, 10, 7381, 42, 31, 98, 114, 8702, 3, 2, 6, 2, 1, 2, 290, 16, 0, 30, 2, 3, 0, 15, 3, 9, 395, 2309, 106, 6, 12, 4, 8, 8, 9, 5991, 84, 2, 70, 2, 1, 3, 0, 3, 1, 3, 3, 2, 11, 2, 0, 2, 6, 2, 64, 2, 3, 3, 7, 2, 6, 2, 27, 2, 3, 2, 4, 2, 0, 4, 6, 2, 339, 3, 24, 2, 24, 2, 30, 2, 24, 2, 30, 2, 24, 2, 30, 2, 24, 2, 30, 2, 24, 2, 7, 1845, 30, 7, 5, 262, 61, 147, 44, 11, 6, 17, 0, 322, 29, 19, 43, 485, 27, 229, 29, 3, 0, 208, 30, 2, 2, 2, 1, 2, 6, 3, 4, 10, 1, 225, 6, 2, 3, 2, 1, 2, 14, 2, 196, 60, 67, 8, 0, 1205, 3, 2, 26, 2, 1, 2, 0, 3, 0, 2, 9, 2, 3, 2, 0, 2, 0, 7, 0, 5, 0, 2, 0, 2, 0, 2, 2, 2, 1, 2, 0, 3, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 1, 2, 0, 3, 3, 2, 6, 2, 3, 2, 3, 2, 0, 2, 9, 2, 16, 6, 2, 2, 4, 2, 16, 4421, 42719, 33, 4381, 3, 5773, 3, 7472, 16, 621, 2467, 541, 1507, 4938, 6, 8489];
   var nonASCIIidentifierChars = "\u200C\u200D\xB7\u0300-\u036F\u0387\u0483-\u0487\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u0669\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED\u06F0-\u06F9\u0711\u0730-\u074A\u07A6-\u07B0\u07C0-\u07C9\u07EB-\u07F3\u07FD\u0816-\u0819\u081B-\u0823\u0825-\u0827\u0829-\u082D\u0859-\u085B\u0897-\u089F\u08CA-\u08E1\u08E3-\u0903\u093A-\u093C\u093E-\u094F\u0951-\u0957\u0962\u0963\u0966-\u096F\u0981-\u0983\u09BC\u09BE-\u09C4\u09C7\u09C8\u09CB-\u09CD\u09D7\u09E2\u09E3\u09E6-\u09EF\u09FE\u0A01-\u0A03\u0A3C\u0A3E-\u0A42\u0A47\u0A48\u0A4B-\u0A4D\u0A51\u0A66-\u0A71\u0A75\u0A81-\u0A83\u0ABC\u0ABE-\u0AC5\u0AC7-\u0AC9\u0ACB-\u0ACD\u0AE2\u0AE3\u0AE6-\u0AEF\u0AFA-\u0AFF\u0B01-\u0B03\u0B3C\u0B3E-\u0B44\u0B47\u0B48\u0B4B-\u0B4D\u0B55-\u0B57\u0B62\u0B63\u0B66-\u0B6F\u0B82\u0BBE-\u0BC2\u0BC6-\u0BC8\u0BCA-\u0BCD\u0BD7\u0BE6-\u0BEF\u0C00-\u0C04\u0C3C\u0C3E-\u0C44\u0C46-\u0C48\u0C4A-\u0C4D\u0C55\u0C56\u0C62\u0C63\u0C66-\u0C6F\u0C81-\u0C83\u0CBC\u0CBE-\u0CC4\u0CC6-\u0CC8\u0CCA-\u0CCD\u0CD5\u0CD6\u0CE2\u0CE3\u0CE6-\u0CEF\u0CF3\u0D00-\u0D03\u0D3B\u0D3C\u0D3E-\u0D44\u0D46-\u0D48\u0D4A-\u0D4D\u0D57\u0D62\u0D63\u0D66-\u0D6F\u0D81-\u0D83\u0DCA\u0DCF-\u0DD4\u0DD6\u0DD8-\u0DDF\u0DE6-\u0DEF\u0DF2\u0DF3\u0E31\u0E34-\u0E3A\u0E47-\u0E4E\u0E50-\u0E59\u0EB1\u0EB4-\u0EBC\u0EC8-\u0ECE\u0ED0-\u0ED9\u0F18\u0F19\u0F20-\u0F29\u0F35\u0F37\u0F39\u0F3E\u0F3F\u0F71-\u0F84\u0F86\u0F87\u0F8D-\u0F97\u0F99-\u0FBC\u0FC6\u102B-\u103E\u1040-\u1049\u1056-\u1059\u105E-\u1060\u1062-\u1064\u1067-\u106D\u1071-\u1074\u1082-\u108D\u108F-\u109D\u135D-\u135F\u1369-\u1371\u1712-\u1715\u1732-\u1734\u1752\u1753\u1772\u1773\u17B4-\u17D3\u17DD\u17E0-\u17E9\u180B-\u180D\u180F-\u1819\u18A9\u1920-\u192B\u1930-\u193B\u1946-\u194F\u19D0-\u19DA\u1A17-\u1A1B\u1A55-\u1A5E\u1A60-\u1A7C\u1A7F-\u1A89\u1A90-\u1A99\u1AB0-\u1ABD\u1ABF-\u1ADD\u1AE0-\u1AEB\u1B00-\u1B04\u1B34-\u1B44\u1B50-\u1B59\u1B6B-\u1B73\u1B80-\u1B82\u1BA1-\u1BAD\u1BB0-\u1BB9\u1BE6-\u1BF3\u1C24-\u1C37\u1C40-\u1C49\u1C50-\u1C59\u1CD0-\u1CD2\u1CD4-\u1CE8\u1CED\u1CF4\u1CF7-\u1CF9\u1DC0-\u1DFF\u200C\u200D\u203F\u2040\u2054\u20D0-\u20DC\u20E1\u20E5-\u20F0\u2CEF-\u2CF1\u2D7F\u2DE0-\u2DFF\u302A-\u302F\u3099\u309A\u30FB\uA620-\uA629\uA66F\uA674-\uA67D\uA69E\uA69F\uA6F0\uA6F1\uA802\uA806\uA80B\uA823-\uA827\uA82C\uA880\uA881\uA8B4-\uA8C5\uA8D0-\uA8D9\uA8E0-\uA8F1\uA8FF-\uA909\uA926-\uA92D\uA947-\uA953\uA980-\uA983\uA9B3-\uA9C0\uA9D0-\uA9D9\uA9E5\uA9F0-\uA9F9\uAA29-\uAA36\uAA43\uAA4C\uAA4D\uAA50-\uAA59\uAA7B-\uAA7D\uAAB0\uAAB2-\uAAB4\uAAB7\uAAB8\uAABE\uAABF\uAAC1\uAAEB-\uAAEF\uAAF5\uAAF6\uABE3-\uABEA\uABEC\uABED\uABF0-\uABF9\uFB1E\uFE00-\uFE0F\uFE20-\uFE2F\uFE33\uFE34\uFE4D-\uFE4F\uFF10-\uFF19\uFF3F\uFF65";
@@ -36566,7 +36590,7 @@ void main(){
     return Parser.parse(input2, options2);
   }
 
-  // packages/fx/core/src/script/script-parameters.js
+  // core/src/script/script-parameters.js
   var allowedParameterKey = (k) => /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(k) && !["__proto__", "constructor", "prototype"].includes(k);
   function parameterValue(def, value) {
     if (def.type === "number") {
@@ -36659,7 +36683,7 @@ void main(){
   }
   var parameterDeclaration = (parameters) => "const parameters = [\n" + parameters.map((p) => "    " + JSON.stringify(p)).join(",\n") + "\n];\n\n";
 
-  // packages/fx/core/src/script/script-language.js
+  // core/src/script/script-language.js
   var SCRIPT_LIMITS = { source: 32768, functions: 32, nodes: 8192, depth: 24, callback: 4096, step: 1e6 };
   var natives = /* @__PURE__ */ new WeakSet();
   var views = /* @__PURE__ */ new WeakMap();
@@ -37080,7 +37104,7 @@ void main(){
     };
   }
 
-  // packages/fx/physics/src/structure-operations.js
+  // physics/src/structure-operations.js
   var STRUCTURE_OPERATIONS = [
     "body.create",
     "body.update",
@@ -37253,7 +37277,7 @@ void main(){
     throw Error("\u4E0D\u652F\u6301\u7684\u7ED3\u6784\u547D\u4EE4");
   }
 
-  // packages/fx/physics/src/structure-commands.js
+  // physics/src/structure-commands.js
   var PhysicsCommands = class {
     constructor(controller) {
       this.controller = controller;
@@ -37431,7 +37455,7 @@ void main(){
     }
   };
 
-  // packages/fx/core/src/script/script-model.js
+  // core/src/script/script-model.js
   function normalizeModule(input2 = {}) {
     const id = String(input2.id || "").trim().slice(0, 80);
     if (!id || ["__proto__", "constructor", "prototype"].includes(id)) throw Error("\u811A\u672C\u6A21\u5757\u9700\u8981\u6709\u6548 ID");
@@ -37446,7 +37470,7 @@ void main(){
     return { id, name: String(input2.name || id).slice(0, 80), code, parameterSource: "code", parameters };
   }
 
-  // packages/fx/physics/src/script-events.js
+  // physics/src/script-events.js
   var hookOf = (event) => event.type === "begin" ? "onContactBegin" : event.type === "end" ? "onContactEnd" : event.type === "jointBreak" ? "onJointBreak" : event.type === "pointContact" ? event.phase === "begin" ? "onContactBegin" : "onContactEnd" : null;
   var PhysicsScriptEvents = class {
     constructor(scripts) {
@@ -37535,7 +37559,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/script-runtime.js
+  // physics/src/script-runtime.js
   var PHYSICS_SCRIPT_HOOKS = [
     "onInit",
     "onBeforeStep",
@@ -38036,7 +38060,7 @@ void main(){
     }
   };
 
-  // packages/fx/physics/src/deferred-config.js
+  // physics/src/deferred-config.js
   var arrays = ["worlds", "bodies", "joints", "fields", "pointGroups", "softBodies", "initials"];
   var object2 = (v3) => v3 && typeof v3 === "object" && !Array.isArray(v3);
   function validateSavedShape(state3) {
@@ -38182,7 +38206,7 @@ void main(){
     }
   };
 
-  // packages/fx/core/src/step-frame.js
+  // core/src/step-frame.js
   function acquireStepFrame(runtime) {
     const registry = getRegistry(runtime);
     let context = registry.stepFrame;
@@ -38223,7 +38247,7 @@ void main(){
     } };
   }
 
-  // packages/fx/physics/src/debug-data.js
+  // physics/src/debug-data.js
   var DEBUG_LIMITS = { markers: 2048, visits: 8192 };
   var bodyDebugState = (body) => !body.isActive() ? "inactive" : body.getType() === "static" ? "static" : body.getType() === "kinematic" ? "kinematic" : body.isAwake() ? "awake" : "sleeping";
   var DEBUG_COLORS = {
@@ -38559,7 +38583,7 @@ void main(){
     }
   }
 
-  // packages/fx/physics/src/debug-stage.js
+  // physics/src/debug-stage.js
   var vertex = `#version 300 es
 out vec2 uv;void main(){vec2 p=gl_VertexID==0?vec2(-1.,-1.):gl_VertexID==1?vec2(3.,-1.):vec2(-1.,3.);uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}`;
   var fragment2 = `#version 300 es
@@ -38702,7 +38726,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
   };
 
-  // packages/fx/physics/src/debug.js
+  // physics/src/debug.js
   var PERFORMANCE_PROPERTIES = [
     ["simulationMs", "\u6700\u8FD1\u6C42\u89E3\u8017\u65F6\uFF08\u6BEB\u79D2\uFF09"],
     ["activeBodies", "\u6D3B\u8DC3\u7269\u4F53\u6570\u91CF"],
@@ -38818,7 +38842,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
   };
 
-  // packages/fx/physics/src/foreign-pose.js
+  // physics/src/foreign-pose.js
   var ForeignPoseControl = class {
     constructor(controller) {
       this.controller = controller;
@@ -38997,7 +39021,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
   };
 
-  // packages/fx/core/src/clone-reference.js
+  // core/src/clone-reference.js
   var KEY6 = Symbol.for("gandi.fx.clone-references.v1");
   function state2(runtime) {
     if (!runtime[KEY6]) Object.defineProperty(runtime, KEY6, { value: { token: globalThis.crypto.randomUUID(), targets: /* @__PURE__ */ new WeakMap() } });
@@ -39021,7 +39045,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     return matches[0];
   }
 
-  // packages/fx/physics/src/world-checkpoint.js
+  // physics/src/world-checkpoint.js
   var FORMAT = "gandi.physics.checkpoint";
   var LEGACY_FORMAT = "witcat.physics.checkpoint";
   var plain2 = (v3) => v3 && typeof v3 === "object" && !Array.isArray(v3);
@@ -39482,7 +39506,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
   }
 
-  // packages/fx/physics/src/runtime-snapshot.js
+  // physics/src/runtime-snapshot.js
   function worldRuntimeSnapshot(c2, id = "default", { includeTransient = false } = {}) {
     if (typeof includeTransient !== "boolean") throw Error("\u662F\u5426\u5305\u542B\u4E34\u65F6\u514B\u9686\u9700\u8981\u5E03\u5C14\u503C");
     if (c2.disposed) throw Error("\u7269\u7406\u6269\u5C55\u5DF2\u5378\u8F7D");
@@ -39612,7 +39636,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     return copyRuntimeSnapshot(snapshot);
   }
 
-  // packages/fx/physics/src/depth-sort.js
+  // physics/src/depth-sort.js
   var DepthSorter = class {
     constructor(controller) {
       this.controller = controller;
@@ -39684,7 +39708,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
   };
 
-  // packages/fx/physics/src/controller.js
+  // physics/src/controller.js
   var uid2 = () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   var writable4 = (object3, key2) => {
     for (let at2 = object3; at2; at2 = Object.getPrototypeOf(at2)) {
@@ -40641,11 +40665,31 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
       if (persist && !entry.transient) this.changed();
       return true;
     }
+    /**
+     * 这个角色所在的场景是不是正暂停着。世界是全作品一份、按前台场景的时钟走，所以前台换成别的场景
+     * （主场景暂停、转到后台，背包场景显示出来）时世界照样在走：主场景的物体要在这里一个个冻住。
+     * 跨场景角色永远不暂停，和 VM 的 isThreadPaused 同一个判据。
+     */
+    inPausedScene(target) {
+      const paused = this.runtime.scenes?.pausedSceneIds?.();
+      if (!paused) return false;
+      const id = target?.sceneId;
+      return !!id && id !== "*" && paused.has(id);
+    }
     beforeStep(world, dt) {
       this.softTargets.sync(world);
       for (const entry of this.objects.values()) {
         if (entry.world !== world || !entry.target || entry.cameraError || entry.controlError) continue;
         const { record, target } = entry, c2 = record.config, b2 = record.native;
+        if (this.inPausedScene(target)) {
+          entry.scenePaused = true;
+          if (b2.isActive()) b2.setActive(false);
+          continue;
+        }
+        if (entry.scenePaused) {
+          entry.scenePaused = false;
+          if (!entry.hiddenSaved) b2.setActive(c2.active);
+        }
         if (target.visible === false && c2.hiddenMode === "pause") {
           if (!entry.hiddenSaved) entry.hiddenSaved = { active: b2.isActive(), motion: world.motion(entry.id) };
           b2.setActive(false);
@@ -40712,7 +40756,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
     writeTargets(world, alpha) {
       for (const entry of this.objects.values())
-        if (entry.world === world && entry.target) this.writeTarget(entry, alpha);
+        if (entry.world === world && entry.target && !entry.scenePaused) this.writeTarget(entry, alpha);
     }
     /** 积木「施加力」用：这一帧对应多少秒物理时间。 */
     frameSeconds(world) {
@@ -41235,10 +41279,10 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
   };
 
-  // packages/fx/physics/src/icon.js
+  // physics/src/icon.js
   var icon = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCIgdmlld0JveD0iMCAwIDQwIDQwIj48dGl0bGU+cGh5c2ljcy1pY29uPC90aXRsZT48cGF0aCBkPSJNNCAzNFYxMkwzNCAzNFoiIGZpbGw9IiNBNUVDRTUiLz48Y2lyY2xlIGN4PSIyMyIgY3k9IjEyIiByPSI3IiBmaWxsPSIjRkZEMjREIi8+PC9zdmc+";
 
-  // packages/fx/core/src/l10n.js
+  // core/src/l10n.js
   function uiText(text, params) {
     const translate = globalThis.__gandi3Engine?.t;
     if (typeof translate === "function") {
@@ -41297,7 +41341,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     };
   }
 
-  // packages/fx/core/src/color.js
+  // core/src/color.js
   var parseColor = (value) => {
     if (typeof value === "number" && Number.isFinite(value)) {
       return `#${(Math.round(value) & 16777215).toString(16).padStart(6, "0")}`;
@@ -41317,7 +41361,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     return null;
   };
 
-  // packages/fx/core/src/rig-sync.js
+  // core/src/rig-sync.js
   function createRigSync(runtime, spec) {
     const many = Boolean(spec.many);
     const keepHidden = spec.hiddenPolicy === "keep";
@@ -41619,7 +41663,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     };
   }
 
-  // packages/fx/core/src/scene-sync.js
+  // core/src/scene-sync.js
   function createSceneSync(runtime, spec) {
     let key2 = null;
     let last = null;
@@ -41695,7 +41739,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     };
   }
 
-  // packages/fx/physics/src/rig.js
+  // physics/src/rig.js
   var { mode: _mode, ...CHARACTER_FEEL } = CHARACTER_DEFAULTS;
   var PHYSICS_NS = "physics";
   var PHYSICS_DEFAULTS = {
@@ -41945,12 +41989,13 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
       }
       flushing = setTimeout(flush, 120);
     };
-    runtime.on("PROJECT_RUN_START", () => {
+    const onRunStart = () => {
       if (flushing) {
         clearTimeout(flushing);
       }
       flush();
-    });
+    };
+    runtime.on("PROJECT_RUN_START", onRunStart);
     const forget = (target) => {
       const was = applied.get(target);
       if (was) {
@@ -42068,6 +42113,19 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     };
     return {
       ...sync,
+      /*
+       * 监听要摘掉：运行时比扩展活得久（编辑器每开一次作品就重装一遍扩展），留着的这一个闭包
+       * 会把上一份扩展连同整个包的源码和编译产物一起攥住，每开一次作品多留几 MB。
+       */
+      dispose() {
+        runtime.off("PROJECT_RUN_START", onRunStart);
+        if (flushing) {
+          clearTimeout(flushing);
+          flushing = 0;
+        }
+        pending.clear();
+        sync.dispose();
+      },
       /**
        * 只同步这一只，而且马上生效：积木改了设置、下一块就要用到结果。
        * 作品没在跑时改动本来是攒着晚点发的（见 editIdle），这里把这一只攒着的也冲掉。
@@ -42121,7 +42179,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     });
   }
 
-  // packages/fx/physics/src/l10n-en.js
+  // physics/src/l10n-en.js
   var EN = {
     "\u7269\u7406": "Physics",
     "\u6253\u5F00\u88C5\u914D\u7F16\u8F91\u5668": "Open the rig editor",
@@ -42404,7 +42462,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     "\u6682\u505C\u4E86": "paused"
   };
 
-  // packages/fx/physics/src/blocks.js
+  // physics/src/blocks.js
   var ANY2 = "_any_";
   var MYSELF = "_myself_";
   var WORLD = "_world_";
@@ -44356,7 +44414,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
   };
 
-  // packages/fx/physics/src/agent-inspect.js
+  // physics/src/agent-inspect.js
   var round = (value) => Number.isFinite(value) ? Math.round(value * 100) / 100 : void 0;
   var agentInspectMethods = {
     agentState(target) {
@@ -44419,7 +44477,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     }
   };
 
-  // packages/fx/physics/src/extension.js
+  // physics/src/extension.js
   var ENGINE_COLOURS = { color1: "#0e9f9a", color2: "#0c8b87", color3: "#0a7774" };
   var PhysicsExtension = class {
     constructor(runtime) {
@@ -44495,7 +44553,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
   };
   Object.assign(PhysicsExtension.prototype, physicsMethods, agentInspectMethods);
 
-  // packages/fx/physics/src/editor-en.js
+  // physics/src/editor-en.js
   var EDITOR_EN = {
     "\u7269\u7406": "Physics",
     "\u7269\u7406\u4E16\u754C": "Physics World",
@@ -44638,7 +44696,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     "{worlds} \u4E2A\u4E16\u754C \xB7 {bodies} \u4E2A\u521A\u4F53": "{worlds} worlds \xB7 {bodies} bodies"
   };
 
-  // packages/fx/physics/src/editor.js
+  // physics/src/editor.js
   var TINT = "#35d0c4";
   var LAYERS = Array.from({ length: 16 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
   var KINDS2 = [
@@ -45111,7 +45169,7 @@ precision mediump float;in vec2 uv;uniform sampler2D overlay;out vec4 color;void
     });
   }
 
-  // packages/fx/physics/src/index.js
+  // physics/src/index.js
   var NAME_KEY = `${ID}.name`;
   var DESCRIPTION_KEY = `${ID}.description`;
   globalThis.tempExt = {

@@ -2,6 +2,7 @@ import React, {useEffect} from 'react';
 import SharedMenu, {type ContextMenuItem} from '@/ui/ContextMenu';
 import {findNode} from '../model/doc';
 import {canClip, canReleaseCompound, hasClip, hasText} from '../model/commands';
+import {canJoinPaths} from '../model/penEdit';
 import {Editor} from './useEditor';
 import {t} from '@/i18n';
 import {comboFor, readable} from '@/ui/keymap';
@@ -38,12 +39,14 @@ const ContextMenu: React.FC<{
     onClose: () => void;
     /** 「替换颜色…」：浮层由画板开，菜单只管喊一声。 */
     onReplaceColour?: () => void;
+    /** 「阵列复制…」：同上，对话框由画板开在菜单那儿。 */
+    onArray?: () => void;
     /**
      * 排在最前面的几项。图层列表里右键用它加「重命名」「隐藏」「锁定」—— 这几件只在
      * 指着某一层的时候有意义，画布上右键不给。
      */
     extra?: Item[];
-}> = ({editor, at, onClose, onReplaceColour, extra}) => {
+}> = ({editor, at, onClose, onReplaceColour, onArray, extra}) => {
     /*
      * 在画布上滚一下就收起来 —— 滚轮是缩放画布，一个跟不上画布的菜单比没有还糟。
      * 在菜单自己身上滚不算（装不下一屏时它要滚）。
@@ -85,6 +88,7 @@ const ContextMenu: React.FC<{
     const clipped = hasClip(editor.doc, editor.selection);
     const compoundable = many && allPaths;
     const compound = canReleaseCompound(editor.doc, editor.selection);
+    const joinable = canJoinPaths(editor.doc, editor.selection);
 
     // 选了一项之后收菜单是共用卡片的事（先收、再做），这里只把动作包成不带参数的函数。
     const run = (fn: () => void) => (): void => fn();
@@ -101,6 +105,13 @@ const ContextMenu: React.FC<{
         {
             label: t('创建副本'), keys: keyHint('paint.vec.duplicate'), off: !some,
             run: run(editor.duplicateSelection)
+        },
+        ...(onArray ? [{label: t('阵列复制…'), off: !some, run: run(onArray)}] : []),
+        // 样式跟图形分开记：复制样式不占剪贴板，Ctrl+V 照旧粘图形。
+        {label: t('复制样式'), off: !some, apart: true, run: run(editor.copyStyle)},
+        {
+            label: t('粘贴样式'), off: !some || !editor.styleCopied,
+            run: run(editor.pasteStyleSelection)
         },
         {
             label: t('编组'), keys: keyHint('paint.vec.group'), off: !some, apart: true,
@@ -126,6 +137,10 @@ const ContextMenu: React.FC<{
             label: t('释放剪切蒙版'), keys: keyHint('paint.vec.releaseClip'),
             run: run(editor.unclipSelection)
         }] : []),
+        {
+            label: t('连接路径'), keys: keyHint('paint.vec.join'), off: !joinable,
+            run: run(editor.joinSelection)
+        },
         ...(hasText(editor.doc, editor.selection) ? [{
             label: t('转为轮廓'), keys: keyHint('paint.vec.outline'),
             run: run(editor.textToPathSelection)

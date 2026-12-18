@@ -63,6 +63,27 @@
     max-width: calc(50% - var(--f3-m) * 1.5);
 }
 
+/*
+ * 框的大小「随内容撑大」（#811）：栏不再按栏宽封口，跟着最宽的那一节走，最宽到上面的 max-width
+ * （两栏时半个舞台，一栏时整个舞台），两栏不会叠在一起；到头了数值换行，不截成省略号。
+ */
+.f3[data-fit='grow'] .f3-col {
+    width: max-content;
+}
+
+.f3[data-fit='grow'] .f3-v,
+.f3[data-fit='grow'] .f3-tt,
+.f3[data-fit='grow'] .f3-ts {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+}
+
+.f3[data-fit='grow'] .f3-ttl {
+    white-space: normal;
+}
+
 .f3-blk,
 .f3-bot {
     box-sizing: border-box;
@@ -826,8 +847,9 @@
     cursor: grabbing;
 }
 
+/* 大号读数那块不是一行：把手照别的行放在左上，× 在右上 */
 .f3-blk.is-hero > .f3-h {
-    float: right;
+    float: left;
 }
 
 .f3-add {
@@ -1269,7 +1291,15 @@
     right: calc(var(--f3-m) + var(--f3-dock, 0px));
 }
 
-.f3.is-edit .f3-h,
+/*
+ * 拖动把手常驻（#719：悬停才露出时不知道能拖），平时淡一点，悬停、选中时提亮；× 仍是悬停才露出，
+ * 但位置固定在每一行的最右边。× 在 DOM 里紧跟着把手（handleOf 先建），靠 order 排到行尾。
+ */
+.f3.is-edit .f3-h {
+    opacity: 0.55;
+    transition: opacity calc(100ms * var(--g-motion, 1));
+}
+
 .f3.is-edit .f3-x {
     opacity: 0;
     transition: opacity calc(100ms * var(--g-motion, 1));
@@ -1283,6 +1313,7 @@
 }
 
 .f3-x {
+    order: 1;
     margin-left: auto;
     padding: 0 0.3em;
     color: #c8ccd6;
@@ -1298,6 +1329,23 @@
 
 .f3-blk.is-hero > .f3-x {
     float: right;
+}
+
+/* 标题右边有说明（「编辑中的角色」）时说明自己靠右，× 贴在它后面，不和它平分空白 */
+.f3.is-edit .f3-ttl:has(> .f3-ts) > .f3-x {
+    margin-left: 0.3em;
+}
+
+/* 右栏的行和标题靠右：把手留在最左，空白放在把手后面，× 紧跟内容停在最右 */
+.f3.is-edit .f3-col.is-r .f3-ln > .f3-h,
+.f3.is-edit .f3-col.is-r .f3-ttl > .f3-h {
+    margin-right: auto;
+}
+
+.f3.is-edit .f3-col.is-r .f3-ln > .f3-x,
+.f3.is-edit .f3-col.is-r .f3-ttl > .f3-x,
+.f3.is-edit .f3-col.is-r .f3-ttl > .f3-ts {
+    margin-left: 0.3em;
 }
 
 .f3e-pages .f3e-tab {

@@ -8,8 +8,9 @@
  *
  * 没有发送方或没有接收方的广播标出来：那多半是拼错了名字或者删漏了。
  */
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {t} from '@/i18n';
+import {onProjectSettingsChanged, readProjectSettings} from '@/vm/projectSettings';
 import {useDockOptional} from '@/dock/DockContext';
 import {jumpToBlock} from '@/search/jump';
 import {fileOfBlock} from '@/files/codeFiles';
@@ -17,7 +18,10 @@ import {toast} from '@/ui/toast';
 import {engine} from '@/vm/engine';
 import {fmtCount} from '../summary';
 import {useTicked} from '../tick';
-import {barsOf, firedOf, recentOf, resetCounts, scanBroadcasts, sendBroadcast, startCounting, type BlockAt, type Broadcast} from './broadcasts';
+import {
+    argsOf, barsOf, firedOf, onArgsChanged, recentOf, resetCounts, scanBroadcasts, sendBroadcast, setArgs, startCounting,
+    type BlockAt, type Broadcast
+} from './broadcasts';
 import {Icon, type IconName} from './icons';
 import {useUi} from './ui';
 
@@ -81,9 +85,63 @@ const BroadcastRow = React.memo(({b, selected, onSelect}: {b: Broadcast; selecte
     );
 });
 
+/** 原版增强开没开：开着时广播能带参数。 */
+const useEnhancedBlocks = (): boolean => useSyncExternalStore(
+    onProjectSettingsChanged,
+    () => readProjectSettings().enhancedBlocks
+);
+
+/** 这条广播从面板发送时带的参数，和「广播 () 带参数」积木一样按位置交给接收方的椭圆（#798）。 */
+const BroadcastArgs: React.FC<{b: Broadcast}> = ({b}) => {
+    const values = useSyncExternalStore(onArgsChanged, () => argsOf(b.key));
+    const set = (next: string[]): void => setArgs(b.key, next);
+    return (
+        <section className="gdp2-sec">
+            <header>
+                <Icon name="braces" size={14} />
+                <h4>{t('发送时带的参数')}</h4>
+                <span className="gdp2-dim">{values.length}</span>
+            </header>
+            {values.length === 0 ? <p className="gdp2-note">{t('和「广播…带参数」积木一样，按顺序交给「当接收到」上的参数')}</p> : (
+                <div className="gdp2-bargs">
+                    {values.map((value, i) => (
+                        <div className="gdp2-barg" key={i}>
+                            <span className="gdp2-dim is-num">{i + 1}</span>
+                            <input
+                                className="gdp2-input"
+                                value={value}
+                                aria-label={t('参数 {n}', {n: i + 1})}
+                                onChange={e => set(values.map((v, j) => (j === i ? e.target.value : v)))}
+                                onKeyDown={e => {
+                                    if (e.key === 'Enter') {
+                                        sendBroadcast(b.name);
+                                    }
+                                }}
+                            />
+                            <button
+                                className="gdp2-ibtn"
+                                onClick={() => set(values.filter((_, j) => j !== i))}
+                                title={t('去掉这个参数')}
+                                aria-label={t('去掉这个参数')}
+                            >
+                                <Icon name="x" size={13} />
+                            </button>
+                        </div>
+                    ))}
+                </div>
+            )}
+            <button className="gdp2-btn is-small gdp2-barg-add" onClick={() => set([...values, ''])}>
+                <Icon name="plus" size={13} />
+                <span>{t('加一个参数')}</span>
+            </button>
+        </section>
+    );
+};
+
 /** 右边的详情栏：这条广播的次数，以及谁发送、谁接收。 */
 const BroadcastDetail: React.FC<{b: Broadcast}> = ({b}) => {
     useTicked(() => liveSig(b.key), [b.key]);
+    const enhanced = useEnhancedBlocks();
     const dock = useDockOptional();
     const f = firedOf(b.key);
     const now = performance.now();
@@ -162,6 +220,7 @@ const BroadcastDetail: React.FC<{b: Broadcast}> = ({b}) => {
                         </div>
                     </div>
                 </section>
+                {enhanced ? <BroadcastArgs b={b} /> : null}
                 {refs(t('发送方'), 'send', b.senders, t('没有积木发送这条广播'))}
                 {refs(t('接收方'), 'inbox', b.receivers, t('没有脚本接收这条广播'))}
             </div>

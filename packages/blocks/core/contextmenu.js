@@ -728,11 +728,52 @@ Blockly.ContextMenu.blockCommentOption = function(block) {
     // If there's no comment, add an option to create a comment.
     commentOption.text = Blockly.Msg.ADD_COMMENT;
     commentOption.callback = function() {
-      block.setCommentText('');
+      var ownGroup = !Blockly.Events.getGroup();
+      if (ownGroup) {
+        Blockly.Events.setGroup(true);
+      }
+      try {
+        block.setCommentText('');
+        Blockly.ContextMenu.growFrameForComment_(block);
+      } finally {
+        if (ownGroup) {
+          Blockly.Events.setGroup(false);
+        }
+      }
       block.comment.focus();
     };
   }
   return commentOption;
+};
+
+/**
+ * 代码框里的积木新加了注释：注释自动摆在积木右边，常常越出框的右边，看着像建在了框外面
+ * （#775）。框把它包进来——只撑大、不缩小，和放下积木后的 fitToContents(true) 同一个规矩；
+ * 和建注释在同一个事件组里，一次撤销全回去。收起、锁定的框不动。
+ * @param {!Blockly.BlockSvg} block The block that just got a comment.
+ * @private
+ */
+Blockly.ContextMenu.growFrameForComment_ = function(block) {
+  var root = block.getRootBlock();
+  var frame = root && root.frame_;
+  var comment = block.comment;
+  if (!frame || frame.isCollapsed || frame.locked || !comment ||
+      !comment.getBoundingRectangle || !frame.getBoundingFrameRect) {
+    return;
+  }
+  var box = comment.getBoundingRectangle();
+  var r = frame.getBoundingFrameRect();
+  var pad = Blockly.Frame.CONTENT_PADDING || 0;
+  var left = Math.min(r.x, box.topLeft.x - pad);
+  var top = Math.min(r.y, box.topLeft.y - pad);
+  var right = Math.max(r.x + r.width, box.bottomRight.x + pad);
+  var bottom = Math.max(r.y + r.height, box.bottomRight.y + pad);
+  if (left === r.x && top === r.y && right === r.x + r.width &&
+      bottom === r.y + r.height) {
+    return;
+  }
+  frame.setBoundingClientRect({x: left, y: top, width: right - left,
+      height: bottom - top});
 };
 
 /**

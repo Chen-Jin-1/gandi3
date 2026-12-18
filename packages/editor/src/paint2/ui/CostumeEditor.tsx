@@ -36,6 +36,7 @@ import MeasurementPanel from './MeasurementPanel';
 import ContextBar, {ContextSlots} from './ContextBar';
 import FreeTransformPanel from './FreeTransformPanel';
 import ShapeBuilderPanel from './ShapeBuilderPanel';
+import ArrayPanel from './ArrayPanel';
 import PaintBar, {BucketBar, PenBar, ShapeBar} from './PaintBar';
 import Design from './Design';
 import TextEditor from './TextEditor';
@@ -329,6 +330,11 @@ const CostumeEditor: React.FC<{
     followMedia?: boolean;
     index: number;
     compactTools: boolean;
+    /**
+     * 窄档（小窗）里图层抽屉的开合由外面管：只在这一刻有效、不写进偏好，并且和属性栏一次只开
+     * 一边（见 PaintPanel 的 narrowOpen）。不给就是平常那套（偏好里记着钉没钉住）。
+     */
+    narrowLayers?: {open: boolean; onToggle: () => void};
     onSelectionChange: (selected: boolean) => void;
     inspectorPin: React.ReactNode;
     onionUrls?: OnionGhost[] | null;
@@ -357,7 +363,7 @@ const CostumeEditor: React.FC<{
     gifOpsRef?: {current: GifFrameOps | null};
 }> = ({
     targetId, followMedia = false, index, onionUrls, previewFrame = null, fileFrame = 0, fileFrameTick = 0, gifDocument, onFileFrames,
-    saveFileRequest, onFileDirty, gifOpsRef, onGifGroups, compactTools, onSelectionChange, inspectorPin
+    saveFileRequest, onFileDirty, gifOpsRef, onGifGroups, compactTools, narrowLayers, onSelectionChange, inspectorPin
 }) => {
     const editor = useEditor();
     const globalImageSource = useImageSource();
@@ -609,7 +615,7 @@ const CostumeEditor: React.FC<{
      * 跟右边属性栏、下面的序列帧同一套：打开画板先给一整块画布，三边只留把手。
      */
     const panels = useSyncExternalStore(onSidePanelsChanged, sidePanels);
-    const layersOff = !panels.layers;
+    const layersOff = narrowLayers ? !narrowLayers.open : !panels.layers;
     const {hoverExpand, paintNudgeStep} = useSettings();
     // PaintPanel 用同一份开合状态摆放属性栏和造型条。加选、换选不改变开合。
     const hasSelection = editor.selection.length > 0;
@@ -2062,6 +2068,9 @@ const CostumeEditor: React.FC<{
         editor.redo();
     };
 
+    /** 阵列复制的对话框开在哪（操作条上的按钮或右键菜单那儿）。 */
+    const [arrayAt, setArrayAt] = useState<{x: number; y: number} | null>(null);
+    const closeArray = useCallback(() => setArrayAt(null), []);
     /** 替换颜色的浮层：开在右键菜单那儿，候选是这张造型里用到的颜色。 */
     const [recolour, setRecolour] = useState<{at: {x: number; y: number}; colours: string[]} | null>(null);
     const openRecolour = (at: {x: number; y: number}): void => {
@@ -2102,8 +2111,9 @@ const CostumeEditor: React.FC<{
              */
             if ((e.target as Element | null)?.closest?.('.p2-tl-track')) {
                 const key = e.key.toLowerCase();
+                // Ctrl+C / Ctrl+V 在造型条上复制粘贴的是造型（#803），不是画布上的图形。
                 if (key === 'delete' || key === 'backspace' ||
-                    ((e.ctrlKey || e.metaKey) && key === 'a')) {
+                    ((e.ctrlKey || e.metaKey) && (key === 'a' || key === 'c' || key === 'v'))) {
                     return;
                 }
             }
@@ -2338,6 +2348,11 @@ const CostumeEditor: React.FC<{
                 if (vecHit('paint.vec.outline')) {
                     e.preventDefault();
                     editor.textToPathSelection();
+                    return;
+                }
+                if (vecHit('paint.vec.join')) {
+                    e.preventDefault();
+                    editor.joinSelection();
                     return;
                 }
                 if (vecHit('paint.vec.bringFront')) {
@@ -2728,6 +2743,10 @@ const CostumeEditor: React.FC<{
                 return;
             }
             const active = document.activeElement;
+            // 焦点在造型条上：粘贴归造型条（粘的是造型），系统剪贴板里的图不往画布上落（#803）。
+            if (active?.closest?.('.p2-tl-track')) {
+                return;
+            }
             const panel = hostEl.closest('.paint-panel');
             const owned = active && active !== document.body && active !== document.documentElement
                 ? (hostEl.contains(active) || Boolean(panel?.contains(active)))
@@ -3162,7 +3181,8 @@ const CostumeEditor: React.FC<{
         // 图层卡片收起时，顶部工具栏那条轨道跟着往左铺 —— 见 --p2-lane-l。
         <ContextSlots>
         <div
-            className={`p2${layersOff ? ' is-layers-off' : ''}`}
+            // 窄档的图层是盖在画布上的抽屉，开不开都不让位，is-layers-off 那套让位规则不用。
+            className={`p2${layersOff && !narrowLayers ? ' is-layers-off' : ''}`}
             ref={host}
             // 工具、属性的名字和快捷键一碰就显示，不等浏览器的 title；见 ui/instantTips
             data-instant-tips=""
@@ -3225,7 +3245,8 @@ const CostumeEditor: React.FC<{
                     }}
                 >
                     {problem ? <div className="p2-problem">{problem}</div> : null}
-                    {!editor.bitmap ? <><FreeTransformPanel key={`free:${collabKey}`} editor={editor} /><ShapeBuilderPanel key={`builder:${collabKey}`} editor={editor} /></> : null}
+                    {!editor.bitmap ? <><FreeTransformPanel key={`free:${collabKey}`} editor={editor} /><ShapeBuilderPanel key={`builder:${collabKey}`} editor={editor} />
+                        <ArrayPanel editor={editor} at={arrayAt} onOpen={setArrayAt} onClose={closeArray} /></> : null}
                     {/* 画布底部的状态条：现在在哪一层（隔离）、测到了什么。读数是只读的，不挡操作。 */}
                     {!editor.bitmap ? <div className="p2-status">
                         {editor.isolation.length ? <div className="p2-chip p2-isolation" role="status">
@@ -3397,10 +3418,11 @@ const CostumeEditor: React.FC<{
                     <Drawer
                         side="left"
                         open={!layersOff}
-                        onToggle={() => setSidePanel('layers', layersOff)}
+                        onToggle={narrowLayers ? narrowLayers.onToggle : () => setSidePanel('layers', layersOff)}
                         className="p2-layers-card"
-                        /* 关了「靠近自动展开」就别再许诺碰一下左边会展开；见 ui/uiFlags.ts。 */
-                        titles={{
+                        /* 关了「靠近自动展开」就别再许诺碰一下左边会展开；见 ui/uiFlags.ts。
+                           窄档里碰边不展开（见 paint.css），只有点把手。 */
+                        titles={narrowLayers ? {open: i18nT('收起图层'), closed: i18nT('展开图层')} : {
                             open: hoverExpand ? i18nT('收起图层（鼠标移至左侧边缘时展开）') : i18nT('收起图层'),
                             closed: i18nT('保持展开图层')
                         }}
@@ -3440,6 +3462,11 @@ const CostumeEditor: React.FC<{
                         onReplaceColour={() => {
                             if (menuAt) {
                                 openRecolour(menuAt);
+                            }
+                        }}
+                        onArray={editor.bitmap ? undefined : () => {
+                            if (menuAt) {
+                                setArrayAt(menuAt);
                             }
                         }}
                         extra={menuAt ? mediaMenu() : undefined}

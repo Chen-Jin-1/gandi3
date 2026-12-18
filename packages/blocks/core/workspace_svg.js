@@ -150,6 +150,17 @@ goog.inherits(Blockly.WorkspaceSvg, Blockly.Workspace);
 Blockly.WorkspaceSvg.prototype.resizeHandlerWrapper_ = null;
 
 /**
+ * document 上那条 mousedown（判断工作区有没有焦点）的绑定，交给 unbindEvent_ 摘。
+ *
+ * 原来不摘：document 活多久它就活多久，攥着这个工作区、它整棵 SVG 和标签层那张
+ * 一千多乘一千多的画布。编辑器每换一个角色、每淘汰一个停放的工作区都 dispose 一个，
+ * 一个都放不掉 —— 切几轮角色，GPU 进程就涨几百 MB。
+ * @type {Array.<!Array>}
+ * @private
+ */
+Blockly.WorkspaceSvg.prototype.documentMouseDownWrapper_ = null;
+
+/**
  * The render status of an SVG workspace.
  * Returns `false` for headless workspaces and true for instances of
  * `Blockly.WorkspaceSvg`.
@@ -527,8 +538,9 @@ Blockly.WorkspaceSvg.prototype.createDom = function(opt_backgroundClass) {
         this.onMouseEnter_);
     Blockly.bindEvent_(this.svgGroup_, 'mouseleave', this,
         this.onMouseLeave_);
-    Blockly.bindEvent_(document, 'mousedown', this,
-        this.onDocumentMouseDown_);
+    // 挂在 document 上，工作区没了它还在：dispose 时要摘，见 documentMouseDownWrapper_。
+    this.documentMouseDownWrapper_ = Blockly.bindEvent_(document, 'mousedown',
+        this, this.onDocumentMouseDown_);
     Blockly.bindEventWithChecks_(this.svgGroup_, 'mousedown', this,
         this.onMouseDown_);
     if (this.options.zoomOptions && this.options.zoomOptions.wheel) {
@@ -650,6 +662,16 @@ Blockly.WorkspaceSvg.prototype.dispose = function() {
   if (this.resizeHandlerWrapper_) {
     Blockly.unbindEvent_(this.resizeHandlerWrapper_);
     this.resizeHandlerWrapper_ = null;
+  }
+  if (this.documentMouseDownWrapper_) {
+    Blockly.unbindEvent_(this.documentMouseDownWrapper_);
+    this.documentMouseDownWrapper_ = null;
+  }
+  // 标签层：排着的重画作废，画布的像素当场还掉（不等 GC 收走那张画布）。
+  if (this.textLayer) {
+    this.textLayer.dispose();
+    this.textLayer.releaseCanvas();
+    this.textLayer = null;
   }
 };
 

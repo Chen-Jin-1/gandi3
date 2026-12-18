@@ -174,8 +174,10 @@ const sceneNameOfTarget = (runtime: Any, target: Any): string | undefined => {
 };
 
 type DiagnosticRecord = {kind: string; message: string; frame: number | null; target?: string; block?: string; scene?: string};
+/** 这台 VM 装作品时没装上的扩展（EXTENSIONS_FAILED_TO_LOAD）和拉不到的官方扩展服务。 */
+type ExtensionFailure = {id: string; url: string | null; message: string};
 type RuntimeDiagnostics = {runtimeErrors: DiagnosticRecord[]; pageErrors: DiagnosticRecord[]; said: DiagnosticRecord[];
-    dispose(): void};
+    extensionErrors: ExtensionFailure[]; dispose(): void};
 const diagnosticStores = new WeakMap<object, RuntimeDiagnostics>();
 
 /** Install per-VM diagnostics at runner creation, before load/compile/run. No host-global attribution to scripts. */
@@ -200,9 +202,32 @@ export const installRunnerDiagnostics = (vm: Any, page?: Window): RuntimeDiagnos
     };
     const pageError = (event: ErrorEvent): void => push(pageErrors, 'page-error', event.message);
     const rejection = (event: PromiseRejectionEvent): void => push(pageErrors, 'unhandled-rejection', event.reason);
+    // 装作品时没装上的扩展：VM 逐个 catch、不拦作品，脚本随后编译报 IR: Unknown input。记下扩展 id 和原因，
+    // run / logs 里点名（#831：后台舞台里扩展没装上，原来只看得到编译错误）。同一个 id 只留最后一次。
+    const extensionErrors: ExtensionFailure[] = [];
+    const noteExtension = (failure: ExtensionFailure): void => {
+        const at = extensionErrors.findIndex(item => item.id === failure.id);
+        if (at >= 0) extensionErrors.splice(at, 1);
+        extensionErrors.push(failure);
+        if (extensionErrors.length > 100) extensionErrors.shift();
+    };
+    const extensionsFailed = (failed: Any): void => {
+        for (const item of Array.isArray(failed) ? failed : []) {
+            if (!item || typeof item.id !== 'string') continue;
+            noteExtension({id: item.id, url: typeof item.url === 'string' ? item.url : null,
+                message: String(item.message ?? 'failed to load').slice(0, 500)});
+        }
+    };
+    const servicesFailed = (error: Any): void => noteExtension({id: '(official extension service)', url: null,
+        message: String(error?.message ?? error ?? 'could not be loaded').slice(0, 500)});
     runtime.on?.('COMPILE_ERROR', compile);
     runtime.on?.('RUNTIME_ERROR', runtimeError);
     runtime.on?.('SAY', say);
+    runtime.on?.('EXTENSIONS_FAILED_TO_LOAD', extensionsFailed);
+    runtime.on?.('GANDI_EXTENSION_SERVICES_FAILED', servicesFailed);
+    // 换作品：上一个作品没装上的扩展不算这一个的
+    const projectLoading = (): void => { extensionErrors.length = 0; };
+    vm.on?.('PROJECT_LOADING', projectLoading);
     page?.addEventListener('error', pageError);
     page?.addEventListener('unhandledrejection', rejection);
     // Synchronous interpreted and compiled failures escape stepThread; keep the same throw and thread lifecycle.
@@ -221,10 +246,13 @@ export const installRunnerDiagnostics = (vm: Any, page?: Window): RuntimeDiagnos
         }
     } : null;
     if (wrapper) sequencer.stepThread = wrapper;
-    const store: RuntimeDiagnostics = {runtimeErrors, pageErrors, said, dispose() {
+    const store: RuntimeDiagnostics = {runtimeErrors, pageErrors, said, extensionErrors, dispose() {
         runtime.off?.('COMPILE_ERROR', compile);
         runtime.off?.('RUNTIME_ERROR', runtimeError);
         runtime.off?.('SAY', say);
+        runtime.off?.('EXTENSIONS_FAILED_TO_LOAD', extensionsFailed);
+        runtime.off?.('GANDI_EXTENSION_SERVICES_FAILED', servicesFailed);
+        vm.off?.('PROJECT_LOADING', projectLoading);
         page?.removeEventListener('error', pageError);
         page?.removeEventListener('unhandledrejection', rejection);
         removeListener?.();
@@ -263,8 +291,24 @@ export const collectCompileErrors = (vm: Any, limit = 50): {count: number; items
 
 export const resetRunnerDiagnostics = (vm: Any): void => {
     const store = diagnosticStores.get(vm);
-    if (store) { store.runtimeErrors.length = 0; store.pageErrors.length = 0; store.said.length = 0; }
+    if (store) {
+        store.runtimeErrors.length = 0; store.pageErrors.length = 0; store.said.length = 0; store.extensionErrors.length = 0;
+    }
 };
+
+/**
+ * 这台 VM 装当前作品时没装上的扩展，只报作品里还在用的（之后装上了的、作品不再用的不报）。
+ * 空数组表示没有。
+ */
+export const collectExtensionErrors = (vm: Any): ExtensionFailure[] => {
+    const store = diagnosticStores.get(vm);
+    if (!store || store.extensionErrors.length === 0) return [];
+    const manager = vm.extensionManager;
+    return store.extensionErrors.filter(item => item.id.startsWith('(') || !manager?.isExtensionLoaded?.(item.id))
+        .map(item => ({...item}));
+};
+const EXTENSION_ERRORS_NOTE = 'These extensions failed to load in this runner, so their blocks cannot compile or run ' +
+    '(IR: Unknown input / Unknown stacked block). Compare runner: "host-stage"; the message is the reason the extension gave.';
 
 /** Pure snapshot: never enables/resets the probe or runs/reloads a project. */
 export const readLogs = (vm: Any, query: LogQuery = {}, runner: 'background' | 'host-stage' = 'host-stage') => {
@@ -302,9 +346,11 @@ export const readLogs = (vm: Any, query: LogQuery = {}, runner: 'background' | '
             blockOpcodes: snapshot.blockOpcodes, threadInfo: snapshot.threadInfo} : null,
         probeStatus: snapshot ? 'recorded' : 'off',
         compileErrors: collectCompileErrors(vm, limit),
+        extensionErrors: collectExtensionErrors(vm).slice(-limit),
         runtimeErrors: store?.runtimeErrors.slice(-limit) ?? [], pageErrors: store?.pageErrors.slice(-limit) ?? [],
         said: store?.said.slice(-limit) ?? [],
-        errorCoverage: {installed: !!store, includes: ['synchronous script exceptions', 'compile errors', 'runtime error events'],
+        errorCoverage: {installed: !!store, includes: ['synchronous script exceptions', 'compile errors', 'runtime error events',
+            'extensions that failed to load with the project'],
             excludes: ['handled extension promise rejections logged only by VM', 'console-only errors'],
             pageErrors: runner === 'background' ? 'runner iframe errors; not host editor errors or proof of script origin' :
                 'host editor page errors; not proof of script origin'}};
@@ -1070,6 +1116,11 @@ export const runProject = async (vm: Any, options: RunOptions = {}, assertCurren
                 compileNote: 'Scripts that failed to compile never run (e.g. an extension that is not loaded); listed even if they failed before this run'} : {compileErrors: 0}),
             ...(pageErrors.length ? {pageErrors} : {}),
             ...(held.size ? {heldKeys: [...held]} : {})};
+        const extensionErrors = collectExtensionErrors(vm);
+        if (extensionErrors.length) {
+            result.extensionErrors = extensionErrors;
+            result.extensionErrorsNote = EXTENSION_ERRORS_NOTE;
+        }
         // 扩展里出的错（积木出错只进调试面板）、看不出来的坑（藏着的本体还在挡路）
         const extensionWarnings = engineWarnings(runtime, runStartedAt);
         if (extensionWarnings.length) result.extensionWarnings = extensionWarnings;

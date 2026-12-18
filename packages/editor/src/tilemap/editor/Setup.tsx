@@ -367,14 +367,25 @@ export const SetupView: React.FC<Props> = ({spriteId, target, store, tileset, se
     const selected = session.tileIndex >= 1 && session.tileIndex <= tileset.count ? rangeOfTile(tileset, session.tileIndex) : null;
     const placing = terrain && ui.setupTerrainPick && ui.setupTerrainPick !== 'region' ? layoutById(ui.setupTerrainPick) : null;
 
+    /**
+     * 点连接落在哪块瓦片的哪一处：大瓦片整块算一块，九宫按整块分（不然点它右下那一格，记到的是
+     * 一块不存在的瓦片上）。返回 [瓦片号, 块内 x 0–1, 块内 y 0–1]。
+     */
+    const linkAt = (c: number, r: number, fx: number, fy: number): [number, number, number] => {
+        const index = tileAtSheetCell(tileset, c, r);
+        const range = rangeOfTile(tileset, index);
+        const w = range.c1 - range.c0 + 1;
+        const h = range.r1 - range.r0 + 1;
+        return [index, (c - range.c0 + fx) / w, (r - range.r0 + fy) / h];
+    };
     /** 点连接：这一块的这一处（边、角、中间）改成 on。没在这种地形里的块先加进来。 */
     const link = (c: number, r: number, fx: number, fy: number): void => {
         const now = linkStroke.current;
         if (!terrain || !now) {
             return;
         }
-        const index = (r * tileset.columns) + c + 1;
-        const zone = zoneAt(terrain.mode, fx, fy);
+        const [index, zx, zy] = linkAt(c, r, fx, fy);
+        const zone = zoneAt(terrain.mode, zx, zy);
         if (zone === null || index > tileset.count || now.touched.has(`${index}:${zone}`)) {
             return;
         }
@@ -544,12 +555,13 @@ export const SetupView: React.FC<Props> = ({spriteId, target, store, tileset, se
                         }
                         // 点连接：按下的那一处现在是什么样，这一笔就刷成反过来的样子
                         const tiles = {...terrainTilesOf(tileset, terrain)};
-                        const zone = zoneAt(terrain.mode, fx, fy);
+                        const [head, zx, zy] = linkAt(c, r, fx, fy);
+                        const zone = zoneAt(terrain.mode, zx, zy);
                         if (zone === null) {
                             return;
                         }
-                        const has = at in tiles;
-                        const on = zone === 'center' ? !has : !(has && (tiles[at] & zone));
+                        const has = head in tiles;
+                        const on = zone === 'center' ? !has : !(has && (tiles[head] & zone));
                         linkStroke.current = {on, tiles, before: {tiles: terrain.tiles ? {...terrain.tiles} : null}, touched: new Set()};
                         link(c, r, fx, fy);
                         return;

@@ -16,6 +16,14 @@ const {readFileToBuffer} = require('../fixtures/readProjectFile');
     sprite.extensionStorage['gandi3.engine'] = {v: 1, objects: {'': {items: {emitter: [], hull: [], light: []}}}};
     const empty = JSON.parse(vm.toJSON());
     assert.ok(!empty.extensions.includes('gandiParticles'), 'empty layers do not add a dependency');
+    // #827：卸载粒子后作品里只剩格式标记 {v: 2}，不能再把扩展当依赖装回来；有效果时照旧算
+    sprite.extensionStorage['gandi3.engine'] = {v: 1, objects: {}};
+    vm.runtime.gandi.configs = {gandiParticles: {v: 2}};
+    assert.ok(!JSON.parse(vm.toJSON()).extensions.includes('gandiParticles'), 'a bare particles version marker is not a dependency');
+    vm.runtime.gandi.configs = {'gandiParticles': {v: 2}, 'gandiParticles/fx1': {name: 'fire', layers: []}};
+    assert.ok(JSON.parse(vm.toJSON()).extensions.includes('gandiParticles'), 'a saved effect still is');
+    vm.runtime.gandi.configs = {witcatParticles: {assets: {}}};
+    assert.ok(JSON.parse(vm.toJSON()).extensions.includes('gandiParticles'), 'a legacy particles block still is');
     console.log('装配专用扩展与空层序列化依赖测试通过');
     process.exit(0);
 })().catch(error => { console.error(error); process.exit(1); });

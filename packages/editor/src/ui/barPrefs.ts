@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import type {PanelKind} from '@/panels/registry';
 import {BAR_ITEMS} from './barEntries';
 import {clientBridge} from '@/client/mode';
+import {keepKnownEntries, mergePluginEntries, type PluginBarEntry, type PluginBarSeed} from './barPrefsModel';
 
 /**
  * 顶栏里放哪些入口、怎么排。
@@ -20,8 +21,11 @@ import {clientBridge} from '@/client/mode';
 /** 一个入口在哪一层。 */
 export type BarTier = 'pinned' | 'drawer' | 'hidden';
 
-/** 顶栏认得的入口。面板归面板，另外两个是特例，见下。 */
-export type BarEntry = PanelKind | 'extensions';
+/**
+ * 顶栏认得的入口：内置面板、扩展库，以及插件用 `registerPanelWith(…, {barEntry: true})` 登记的面板
+ * （`plugin:<插件>/<面板>`，就是那块面板的 dock id，规则见 barPrefsModel）。
+ */
+export type BarEntry = PanelKind | 'extensions' | PluginBarEntry;
 
 const KEY = 'gandi3.barPrefs';
 
@@ -138,9 +142,8 @@ const read = (): Prefs => {
         }
         const parsed = JSON.parse(raw) as Partial<Prefs> & {v?: number};
         // v8 之前的存档里还有 RETIRED 那几个：名册里已经没有，这里先明着丢掉。
-        const list = (v: unknown): BarEntry[] =>
-            ((Array.isArray(v) ? v.filter(x => typeof x === 'string' && !RETIRED.includes(x)) : []) as BarEntry[])
-                .filter(x => ALL_ENTRIES.includes(x));
+        // 插件条目留着：插件这会儿可能还没装上，装上后要回到原来的位置（见 barPrefsModel）。
+        const list = (v: unknown): BarEntry[] => keepKnownEntries<BarEntry>(v, ALL_ENTRIES, RETIRED);
         const pinned = list(parsed.pinned);
         const hidden = list(parsed.hidden).filter(x => !pinned.includes(x));
         const drawer = list(parsed.drawer)
@@ -260,8 +263,24 @@ export const movePinned = (entry: BarEntry, to: number): void => {
     place(entry, 'pinned', to);
 };
 
+/** 这一刻装着、登记了顶栏条目的插件面板；恢复默认时要把它们按出厂建议放回去。 */
+let pluginSeeds: PluginBarSeed[] = [];
+
+/**
+ * 插件条目装上 / 卸掉之后对一次：没见过的放进抽屉末尾（插件建议置顶的放进顶栏），见过的不动。
+ * 卸掉的什么都不做 —— 名单里它的 id 留着，界面不画就是了，装回来还在原处。
+ */
+export const syncPluginEntries = (seeds: PluginBarSeed[]): void => {
+    pluginSeeds = seeds;
+    const next = mergePluginEntries(current, seeds);
+    if (next !== current) {
+        current = next;
+        save();
+    }
+};
+
 export const resetBarPrefs = (): void => {
-    current = defaults();
+    current = mergePluginEntries(defaults(), pluginSeeds);
     save();
 };
 

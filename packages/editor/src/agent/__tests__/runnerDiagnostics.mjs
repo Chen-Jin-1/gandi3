@@ -52,7 +52,9 @@ try {
     const before = {comments: JSON.stringify(host.runtime.getTargetForStage().comments), options: runnerProjectOptions(host),
         blocks: JSON.stringify(sprite.blocks._blocks)};
     let changed = 0; host.runtime.on('PROJECT_CHANGED', () => changed++);
-    stage = new BackgroundStage({version: () => version, options: () => settings, save: async () => {saves++; return (await host.saveProjectSb3()).arrayBuffer();}});
+    // 第二个参数给地址：默认值 assetUrl() 要读 import.meta.env，node 里没有
+    stage = new BackgroundStage({version: () => version, options: () => settings, save: async () => {saves++; return (await host.saveProjectSb3()).arrayBuffer();}},
+        'http://diagnostics.test/runner.html');
     const absent = await stage.readLogs();
     assert.equal(absent.status, 'not-created'); assert.equal(absent.clones, null);
     assert.equal((await stage.readState({})).status, 'not-created');
@@ -82,6 +84,14 @@ try {
     assert.equal((await stage.screenshot(480, 360)).status, 'stale');
     assert.equal(stale.reloaded, false); assert.equal(loads, 1); assert.equal(saves, 1);
     assert.equal(background.runtime.frameCounter, frameBefore); assert.equal(background.runtime.probe.frame, probeFrame);
+    // 装作品时没装上的扩展：run 和 logs 都点名（扩展 id + 原因），换作品清掉（#831）
+    background.runtime.emit('EXTENSIONS_FAILED_TO_LOAD', [{id: 'moreDataTypes', url: null, message: 'e is not a function'}]);
+    assert.deepEqual((await stage.readLogs()).extensionErrors, [{id: 'moreDataTypes', url: null, message: 'e is not a function'}]);
+    const extRun = await runProject(background, {frames: 1});
+    assert.equal(extRun.extensionErrors[0].id, 'moreDataTypes');
+    assert.match(extRun.extensionErrorsNote, /failed to load/);
+    background.emit('PROJECT_LOADING');
+    assert.deepEqual((await stage.readLogs()).extensionErrors, [], 'a new project starts with no extension failures');
     // Real background sequencer/script exception, not a synthetic window error mislabelled as runtime.
     background.runtime._primitives.looks_say = () => {throw Error('background primitive failed');};
     await assert.rejects(stage.run({frames: 2, probe: 1}), /background primitive failed/);

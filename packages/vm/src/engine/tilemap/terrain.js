@@ -209,7 +209,11 @@ const makeTerrain = (options = {}) => ({
     outside: options.outside === 'empty' ? 'empty' : 'same',
     // 也算同一种的瓦片号
     joins: Array.isArray(options.joins) ?
-        Array.from(new Set(options.joins.map(Number).filter(n => Number.isInteger(n) && n >= 1))) : []
+        Array.from(new Set(options.joins.map(Number).filter(n => Number.isInteger(n) && n >= 1))) : [],
+    // 跨瓦片集也算同一种的：别的地形的 id（属于那种地形的格子），或者别的瓦片集的 id（那一套的任何一块）。
+    // 草地和泥土在两张图上时，草地靠它朝泥土那一侧不画边
+    joinWith: Array.isArray(options.joinWith) ?
+        Array.from(new Set(options.joinWith.filter(id => typeof id === 'string' && id))) : []
 });
 
 /**
@@ -339,9 +343,11 @@ const pick = (map, modeName, mask, c, r) => {
  *     瓦片、擦掉一格），只让旁边属于这种地形的格子照着重拼。
  * @param {{cols: number, rows: number}} size 地图的名义大小（「地图外面算同类」要用）。
  * @param {boolean} [vertices=false] points 是不是角。
+ * @param {?function(number): ?{tilesetId: string, terrainId: ?string}} [lookup] 别的瓦片集的格子是什么：
+ *     地图用的哪套瓦片集、属于哪种地形。`terrain.joinWith` 靠它认出另一张图上的「也算同一种」；不给就只认本套。
  * @returns {Array<Array<number>>} [[列, 行, 新值], …]，只有真的要变的。
  */
-const terrainEdits = (read, tileset, terrain, slot, points, on, size, vertices = false) => {
+const terrainEdits = (read, tileset, terrain, slot, points, on, size, vertices = false, lookup = null) => {
     const mode = MODES[terrain.mode];
     const table = tableOf(tileset);
     const map = table.tiles.get(terrain.id);
@@ -416,6 +422,7 @@ const terrainEdits = (read, tileset, terrain, slot, points, on, size, vertices =
     }
     const outside = terrain.outside !== 'empty';
     const joined = table.joined;
+    const joinWith = lookup && terrain.joinWith && terrain.joinWith.length ? new Set(terrain.joinWith) : null;
     const inside = (c, r) => c >= 0 && r >= 0 && c < size.cols && r < size.rows;
     /*
      * (c, r) 这一格算不算这种地形，问的是 (fc, fr) 那一格的邻居。画着这种地形的格子永远算，不管在不在地图的
@@ -433,6 +440,12 @@ const terrainEdits = (read, tileset, terrain, slot, points, on, size, vertices =
                 const owners = joined.get(cell & INDEX_MASK);
                 if (owners && owners.has(terrain)) return true;
             }
+        }
+        // 另一张图上的：那一整套瓦片集，或者那上面的某种地形
+        if (joinWith) {
+            const cell = read(c, r);
+            const other = cell !== 0 ? lookup(cell) : null;
+            if (other && (joinWith.has(other.tilesetId) || (other.terrainId && joinWith.has(other.terrainId)))) return true;
         }
         if (!inside(c, r) && inside(fc, fr) && read(c, r) === 0) return outside;
         return false;

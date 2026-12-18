@@ -4,6 +4,7 @@ import {mdToNodes, nodeToMd} from './markdown';
 import {mountSnippet, type SnippetElement} from './snippetDom';
 import {applyBlock, formatOnType, tidy, toggleFormat} from './richText';
 import {t} from '@/i18n';
+import {toast} from '@/ui/toast';
 
 /**
  * 注释的内容:一片连着的可编辑区,积木夹在文字里。
@@ -160,6 +161,46 @@ export const CommentBody: React.FC<Props> = ({text, onChange, ownerWorkspace}) =
     useEffect(() => {
         const el = host.current;
         return () => { if (el) disposeSnippets(el); };
+    }, []);
+
+    /*
+     * 图片不进注释(#784)。注释存的是 Markdown,读回来时 <img> 没有对应的记号,粘进来的
+     * 图片只活在这一刻的 DOM 里 —— 整理积木、折叠再展开、存档再打开,注释一重画就没了,
+     * 看着像被吃掉。所以粘贴 / 拖进来的图片当场拦下并说一声;带图的富文本只留文字。
+     * 原生监听:这块长在 foreignObject 里,React 的委托事件不可靠(见下面工具条那段)。
+     */
+    useEffect(() => {
+        const el = host.current;
+        if (!el) {
+            return undefined;
+        }
+        const hasImage = (data: DataTransfer | null): boolean => !!data && (
+            Array.from(data.items ?? []).some(item => item.kind === 'file') ||
+            /<img[\s>]/i.test(data.getData('text/html') || ''));
+        const onPaste = (e: ClipboardEvent): void => {
+            if (!hasImage(e.clipboardData)) {
+                return;
+            }
+            e.preventDefault();
+            const plain = e.clipboardData?.getData('text/plain') ?? '';
+            if (plain) {
+                document.execCommand('insertText', false, plain);
+            } else {
+                toast.info(t('注释里不能放图片'));
+            }
+        };
+        const onDrop = (e: DragEvent): void => {
+            if (Array.from(e.dataTransfer?.items ?? []).some(item => item.kind === 'file')) {
+                e.preventDefault();
+                toast.info(t('注释里不能放图片'));
+            }
+        };
+        el.addEventListener('paste', onPaste);
+        el.addEventListener('drop', onDrop);
+        return () => {
+            el.removeEventListener('paste', onPaste);
+            el.removeEventListener('drop', onDrop);
+        };
     }, []);
 
     // 积木被拖进来之后要重新摆一次(内容是库那边改的)。

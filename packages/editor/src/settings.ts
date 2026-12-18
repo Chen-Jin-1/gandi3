@@ -97,6 +97,11 @@ export interface Settings {
      */
     stageDragInEditor: boolean;
     /**
+     * 在舞台上双击角色时，编辑器切到这个角色（#826）。大作品调试时点舞台很多，
+     * 会被它带走，所以可以关掉。
+     */
+    stageDoubleClickSelects: boolean;
+    /**
      * 积木接上时的「咔」。
      *
      * 积木库自己发的两个声音之一（另一个是丢掉积木时的）。分成两个开关而不是一个
@@ -396,6 +401,7 @@ const DEFAULTS: Settings = {
     stageHeight: 360,
     mousePosition: false,
     stageDragInEditor: true,
+    stageDoubleClickSelects: true,
     blockConnectSound: true,
     blockDeleteSound: true,
     cliStatusText: true,

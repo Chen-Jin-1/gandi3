@@ -3782,6 +3782,9 @@ class Runtime extends EventEmitter {
         });
 
         this.targets.map(this.disposeTarget, this);
+        // 碰撞索引按角色（Sprite）记着表，作品换了它不知道：整个丢掉，下次用时再懒建。
+        // 不丢的话每换一次作品，上一份作品的角色、造型和素材字节就跟着它留在内存里。
+        this.collisionIndex = null;
         this.extensionStorage = {};
         // tw: explicitly emit a MONITORS_UPDATE instead of relying on implicit behavior of _step()
         const emptyMonitorState = OrderedMap({});

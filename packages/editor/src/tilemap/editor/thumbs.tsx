@@ -11,11 +11,20 @@ type Any = any;
 
 const dprOf = (): number => Math.min(3, Math.max(1, window.devicePixelRatio || 1));
 
-/** 一块瓦片在图上的位置和大小（图的像素）。大瓦片是它整块的范围。 */
+/**
+ * 一块瓦片在图上的位置和大小（图的像素）。大瓦片是它整块的范围，连着格子之间的留空
+ * （图集里的大小不算留空，这里要的是原图上的那一片）。
+ */
 export const tileRect = (tileset: Tileset, index: number): [number, number, number, number] => {
     const rects: Uint16Array | undefined = tileset.atlas?.rects;
     if (rects) {
-        return [rects[index * 4], rects[(index * 4) + 1], rects[(index * 4) + 2], rects[(index * 4) + 3]];
+        const res = tileset.resolution || 1;
+        const gap = (tileset.spacing || 0) * res;
+        const w = rects[(index * 4) + 2];
+        const h = rects[(index * 4) + 3];
+        const cols = Math.max(1, Math.round(w / (tileset.tileWidth * res)));
+        const rows = Math.max(1, Math.round(h / (tileset.tileHeight * res)));
+        return [rects[index * 4], rects[(index * 4) + 1], w + ((cols - 1) * gap), h + ((rows - 1) * gap)];
     }
     const res = tileset.resolution || 1;
     const tw = tileset.tileWidth * res;
@@ -24,6 +33,16 @@ export const tileRect = (tileset: Tileset, index: number): [number, number, numb
     const spacing = (tileset.spacing || 0) * res;
     const columns = Math.max(1, tileset.columns);
     return [margin + (((index - 1) % columns) * (tw + spacing)), margin + (Math.floor((index - 1) / columns) * (th + spacing)), tw, th];
+};
+
+/** 一块瓦片画出来多大（图的像素，不算格子之间的留空）：大瓦片是几格拼起来的大小。 */
+export const tileSize = (tileset: Tileset, index: number): [number, number] => {
+    const rects: Uint16Array | undefined = tileset.atlas?.rects;
+    if (rects) {
+        return [rects[(index * 4) + 2], rects[(index * 4) + 3]];
+    }
+    const res = tileset.resolution || 1;
+    return [tileset.tileWidth * res, tileset.tileHeight * res];
 };
 
 /** 把画布定成 size 见方（按屏幕像素密度），返回已经缩放好的上下文。 */
@@ -134,14 +153,15 @@ export const PatternThumb: React.FC<{
                 return;
             }
             const [sx, sy, sw, sh] = tileRect(tileset, index);
+            const [dw, dh] = tileSize(tileset, index);
             const origin = tileset.tiles[index]?.origin;
             const x = ((i % pattern.width) * tileset.tileWidth) + (origin ? origin[0] : 0);
             const y = (Math.floor(i / pattern.width) * tileset.tileHeight) + (origin ? origin[1] : 0);
-            parts.push([sx, sy, sw, sh, x, y, sw / res, sh / res]);
+            parts.push([sx, sy, sw, sh, x, y, dw / res, dh / res]);
             x0 = Math.min(x0, x);
             y0 = Math.min(y0, y);
-            x1 = Math.max(x1, x + (sw / res));
-            y1 = Math.max(y1, y + (sh / res));
+            x1 = Math.max(x1, x + (dw / res));
+            y1 = Math.max(y1, y + (dh / res));
         });
         if (!parts.length) {
             return;
@@ -196,13 +216,14 @@ export const MapThumb: React.FC<{
                     return;
                 }
                 const [sx, sy, sw, sh] = tileRect(tileset, index);
+                const [dw, dh] = tileSize(tileset, index);
                 const res = tileset.resolution || 1;
                 const origin = tileset.tiles[index]?.origin;
                 const mx = iso ? ((col - r) * map.tileWidth / 2) + (map.rows * map.tileWidth / 2) - (map.tileWidth / 2) : col * map.tileWidth;
                 const my = iso ? (col + r) * map.tileHeight / 2 : r * map.tileHeight;
                 c.drawImage(tileset.image, sx, sy, sw, sh,
                     ox + ((mx + (origin ? origin[0] : 0)) * k), oy + ((my + (origin ? origin[1] : 0)) * k),
-                    (sw / res * k) + 0.5, (sh / res * k) + 0.5);
+                    (dw / res * k) + 0.5, (dh / res * k) + 0.5);
             });
         }
     }, [store, map, width, height, revision, map.revision]);

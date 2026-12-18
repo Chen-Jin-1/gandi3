@@ -572,8 +572,15 @@ export interface PanelOptions {
     /** 抽屉里分组。 */
     group?: '编辑器' | '应用' | '其它';
     hint?: string;
-    /** 进顶栏名单，默认 true。 */
+    /** 出现在「全部功能」抽屉里，默认 true；false 则只能由插件自己打开（barEntry 也不起作用）。 */
     bar?: boolean;
+    /**
+     * 做成顶栏开关条里的一个正式条目（id `plugin:<插件>/<面板>`），和内置条目一样能置顶、排序、
+     * 收进抽屉、收起，位置记在用户的顶栏偏好里。不写就是 false：只在抽屉的「扩展」一组里。
+     * `{pinned: true}` 是建议第一次出现时摆在顶栏上；用户的偏好里已经有它时不管这一条。
+     * 只对 `plugin:` 开头的面板生效（registerPanelWith、scope 为 global 的 registerEditor）。
+     */
+    barEntry?: boolean | {pinned?: boolean};
     /** 给 shadow root。 */
     isolated?: boolean;
     placement?: Placement;

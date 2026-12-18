@@ -62,6 +62,12 @@ export default definePlugin({
 
         let useCtrlBox = ctx.settings.get('ctrlBox', true);
         let useAltCopy = ctx.settings.get('altCopy', true);
+        /*
+         * 按住 Ctrl 拖一块没选过的 C 形积木时：'shell' 只拖外壳（肚子里的串留在原处顶替它），
+         * 'whole' 连同肚子里的积木一起拖出（Gandi 2 的样子，#832）。下面接着的那串两种都留在原处。
+         * 只管这一种拖法：框选后拖、Delete 都不看它。
+         */
+        let ctrlDragC: 'shell' | 'whole' = ctx.settings.get<string>('ctrlDragC', 'shell') === 'whole' ? 'whole' : 'shell';
 
         const style = document.createElement('style');
         style.textContent = STYLE;
@@ -812,7 +818,11 @@ export default definePlugin({
                 // Do not create a copy before its pre-unplug capture runs; off-target
                 // release must restore the original rather than leave a duplicate.
                 const codeMove = altDown && Boolean(blockly.ExternalBlockTarget?.enabled?.());
-                if (altDown && useAltCopy && !codeMove &&
+                // 定义帽子上的参数椭圆（影子）拖动时积木库本来就复制一份（duplicateOnDrag_）。
+                // 再按 Alt 复制，会先在原处多出一块孤零零的影子参数、积木库再复制它，定义里的
+                // 那颗参数从此失效（#780）。这类积木 Alt 拖动就是普通拖动。
+                const dupOnDrag = Boolean(this.shouldDuplicateOnDrag_ || block.isShadow?.());
+                if (altDown && useAltCopy && !codeMove && !dupOnDrag &&
                     block.type !== 'procedures_definition') {
                     /*
                      * Alt：复制一份，拖走副本。
@@ -867,8 +877,13 @@ export default definePlugin({
                      *
                      * unplug(true) 会把它下面那一串接回它上面那块；它是串头的话
                      * 下面那串就留在原地。
+                     *
+                     * C 形积木肚子里的串：默认留下顶替它（只拖外壳）；设置成「连同里面的积木」时
+                     * 把这块的整棵子树都当成拖的这一段，肚子里的就不会被摘出来，跟着壳走。
                      */
-                    cutSegment([block], b => b === block);
+                    const inside = ctrlDragC === 'whole' ?
+                        new Set<Any>(block.getDescendants(false)) : null;
+                    cutSegment([block], inside ? b => inside.has(b) : b => b === block);
                 }
             }
             return origStart.call(this, ...args);
@@ -1118,6 +1133,20 @@ export default definePlugin({
                     t('两段自动衔接；按住 Ctrl 拖动积木，仅拖出该积木；按住 Ctrl 点击积木，可加入或移出选择'),
                 onChange: v => {
                     useCtrlBox = Boolean(v);
+                }
+            },
+            {
+                key: 'ctrlDragC',
+                label: t('按住 Ctrl 拖 C 形积木时'),
+                type: 'select',
+                value: ctrlDragC,
+                options: [
+                    {label: t('只拖外壳'), value: 'shell'},
+                    {label: t('连同里面的积木一起拖出'), value: 'whole'}
+                ],
+                hint: t('只拖外壳时，里面的积木留在原处顶替它的位置'),
+                onChange: v => {
+                    ctrlDragC = v === 'whole' ? 'whole' : 'shell';
                 }
             },
             {

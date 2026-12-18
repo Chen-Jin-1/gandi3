@@ -354,6 +354,7 @@ class Tileset {
             json.terrains = this.terrains.map(terrain => ({
                 id: terrain.id, name: terrain.name, mode: terrain.mode, at: terrain.at, outside: terrain.outside,
                 ...(terrain.joins && terrain.joins.length ? {joins: terrain.joins} : {}),
+                ...(terrain.joinWith && terrain.joinWith.length ? {joinWith: terrain.joinWith} : {}),
                 // 逐块的连接；没有就是老作品，按 at 推（at 照写，没更新的播放器读它）
                 ...(terrain.tiles ? {tiles: terrain.tiles} : {})
             }));

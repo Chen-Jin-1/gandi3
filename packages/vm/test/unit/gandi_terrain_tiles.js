@@ -162,6 +162,32 @@ test('存档：tiles 原样写出、读回；老作品不多写 tiles', t => {
     t.end();
 });
 
+test('跨瓦片集也算同一种（joinWith）：草地朝另一张图上的泥土那一侧不画边，没写就照旧画', t => {
+    // 草地在槽 0，泥土在槽 1：两张图，号不在同一张表里
+    const grass = makeTerrain({id: 'grass', mode: 'edge'});
+    grass.tiles = placeTemplate(TEMPLATES.find(item => item.id === 'edge'), 1, COLS, COLS * ROWS);
+    const tileset = sheet([grass]);
+    const grid = new Map([['1,0', makeCell(5, 1)]]);
+    const read = (c, r) => grid.get(`${c},${r}`) || 0;
+    const lookup = cell => (((cell >>> 16) & 0x3F) === 1 ? {tilesetId: 'dirtSet', terrainId: 'dirt'} : null);
+    const maskOf = edits => tableOf(tileset).byIndex.get(edits.find(e => e[0] === 0 && e[1] === 0)[2] & 0xFFFF).mask;
+    const size = {cols: 10, rows: 10};
+    // 没写：右边那格是别的图，不连
+    t.equal(maskOf(terrainEdits(read, tileset, grass, 0, [[0, 0]], true, size, false, lookup)) & 2, 0);
+    // 写了那种地形的 id：连上
+    grass.joinWith = ['dirt'];
+    t.equal(maskOf(terrainEdits(read, tileset, grass, 0, [[0, 0]], true, size, false, lookup)) & 2, 2);
+    // 写的是整套瓦片集的 id 也一样
+    grass.joinWith = ['dirtSet'];
+    t.equal(maskOf(terrainEdits(read, tileset, grass, 0, [[0, 0]], true, size, false, lookup)) & 2, 2);
+    // 存档往返
+    const {Tileset} = require('../../src/engine/tilemap/tilemap');
+    const json = new Tileset({name: 'a', terrains: [{id: 'g', mode: 'edge', joinWith: ['dirt', 3, '']}]}).toJSON();
+    t.same(json.terrains[0].joinWith, ['dirt'], '只留字符串 id');
+    t.notOk('joinWith' in new Tileset({name: 'b', terrains: [{id: 'h', mode: 'edge'}]}).toJSON().terrains[0], '没写就不多写');
+    t.end();
+});
+
 test('格子里的值带着槽号', t => {
     const terrain = makeTerrain({id: 's', mode: 'edge'});
     terrain.tiles = {1: 0};

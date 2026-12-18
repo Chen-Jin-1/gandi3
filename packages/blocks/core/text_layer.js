@@ -281,6 +281,30 @@ Blockly.TextLayer.prototype.dispose = function() {
   }
 };
 
+/**
+ * 把画布的像素还掉：宽高设成 0，再忘掉量过的尺寸，下次 resize 照新的量重建。
+ *
+ * 画布按工作区大小再加两边 MARGIN 开，一个铺满的工作区一千多乘一千多，一张就是
+ * 十来 MB 的位图（还要在 GPU 进程里再占一份）。停放的工作区不在文档里、不会画，
+ * 却一直攥着这张图；编辑器最多停放八个。所以停放时还掉，取回时 svgResize 走到
+ * resize 会照当时的尺寸重开一张，draw 再从头画。
+ *
+ * 字已经交给画布的那些 <text> 还是 display:none，但它们和画布一起不在文档里，
+ * 回来第一帧 draw 就重新认领或者交还，看不到空档。
+ * @package
+ */
+Blockly.TextLayer.prototype.releaseCanvas = function() {
+  if (!this.canvas_) {
+    return;
+  }
+  this.canvas_.width = 0;
+  this.canvas_.height = 0;
+  this.cssWidth_ = 0;
+  this.cssHeight_ = 0;
+  this.drawn_ = false;
+  this.blank_ = true;
+};
+
 /** @type {boolean} @private */
 Blockly.TextLayer.prototype.dead_ = false;
 

@@ -42,6 +42,15 @@ export const ReleaseIcon = (): React.ReactElement => svg(<>
     <path d="m2.6 5.1 5.4 3 5.4-3M8 8.1v5.8" />
 </>);
 
-export const SparkIcon = (): React.ReactElement => svg(
+export const SearchIcon = (): React.ReactElement => svg(<>
+    <circle cx="7" cy="7" r="4.4" />
+    <path d="m10.3 10.3 3.3 3.3" />
+</>);
+
+export const FilterIcon = (): React.ReactElement => svg(
+    <path d="M2.4 3.2h11.2L9.3 8.4v4.4l-2.6-1.3V8.4L2.4 3.2Z" />
+);
+
+export const SparkIcon =(): React.ReactElement => svg(
     <path d="M8 2.2v2.6M8 11.2v2.6M2.2 8h2.6M11.2 8h2.6M4 4l1.7 1.7M10.3 10.3 12 12M12 4l-1.7 1.7M5.7 10.3 4 12" />
 );

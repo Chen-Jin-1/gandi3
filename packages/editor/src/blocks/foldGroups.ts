@@ -1069,9 +1069,20 @@ const captureFrame = (flyout: Any): Frame => {
         const y = block.getRelativeToSurfaceXY().y;
         if (root && y + block.getHeightWidth().height >= start && y <= end) {
             blocks.set(String(block.id), root.getBoundingClientRect().top);
+            // 积木旁边的勾是单独一个 <g>，不跟积木一起动的话直接跳到新位置（#820）
+            const box = checkboxOf(block);
+            if (box) {
+                blocks.set(`${String(block.id)}#check`, box.getBoundingClientRect().top);
+            }
         }
     }
     return {rows, blocks};
+};
+
+/** 积木栏里这块积木旁边的监视勾（没有就是 null）。 */
+const checkboxOf = (block: Any): SVGElement | null => {
+    const box = block?.flyoutCheckbox?.svgRoot as SVGElement | undefined;
+    return box?.isConnected ? box : null;
 };
 
 export const reducedMotion = (): boolean => {
@@ -1197,6 +1208,10 @@ const playFlip = (flyout: Any, frame: Frame): void => {
         if (blockRoot && (frame.blocks.has(String(block.id)) ||
             (y + block.getHeightWidth().height >= start && y <= end))) {
             move(blockRoot, frame.blocks.get(String(block.id)), blockRoot.getBoundingClientRect());
+            const box = checkboxOf(block);
+            if (box) {
+                move(box, frame.blocks.get(`${String(block.id)}#check`), box.getBoundingClientRect());
+            }
         }
     }
     jobs.forEach(play);

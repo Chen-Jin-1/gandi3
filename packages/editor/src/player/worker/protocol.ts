@@ -43,7 +43,9 @@ export interface TextField {
     opacity: number;
 }
 
-export type Pointer = {type: 'pointer'; x: number; y: number; button: number; action: 'down' | 'up' | 'move' | 'cancel'};
+export type Pointer = {type: 'pointer'; x: number; y: number; button: number; action: 'down' | 'up' | 'move' | 'cancel';
+    /** 手指按的（不是鼠标）：输入系统不因此切到键鼠设备。 */
+    touch?: boolean};
 export type Command =
     | {type: 'start' | 'stop' | 'snapshot' | 'blur'}
     | {type: 'pause'; paused: boolean}

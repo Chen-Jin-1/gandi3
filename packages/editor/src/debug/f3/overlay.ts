@@ -991,6 +991,8 @@ const applyLook = (): void => {
     for (const [k, v] of Object.entries(vars)) {
         if (root.style.getPropertyValue(k) !== v) root.style.setProperty(k, v);
     }
+    // 框随内容撑大只是样式表里的一组规则，不用重建节点
+    if (root.dataset.fit !== look.fit) root.dataset.fit = look.fit;
     // 两栏放不下就只留一栏；一栏都放不下只留大号读数
     const colEm = look.colWidth === 'narrow' ? 22 : look.colWidth === 'wide' ? 34 : 28.7;
     const col = colEm * fs;

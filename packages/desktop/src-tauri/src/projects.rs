@@ -950,12 +950,17 @@ pub fn reveal_in_explorer(raw_path: &str) -> Result<(), String> {
     {
         let mut cmd = Command::new("explorer");
         cmd.creation_flags(CREATE_NO_WINDOW);
+        // 自己拼参数，不用 arg()：路径里有空格（D:\Program Files\…）时 arg() 会把整段连同 /select, 一起
+        // 包进引号，explorer 认不出这种写法，就打开默认的「文档」（#791）。explorer 要的是 /select,"路径"
+        let native = raw_path.replace('/', "\\");
         if path.is_file() {
-            cmd.arg(format!("/select,{}", raw_path.replace('/', "\\")));
+            cmd.raw_arg(format!("/select,\"{native}\""));
+        } else if path.is_dir() {
+            cmd.raw_arg(format!("\"{native}\""));
         } else if let Some(parent) = path.parent() {
-            cmd.arg(parent);
+            cmd.raw_arg(format!("\"{}\"", parent.to_string_lossy().replace('/', "\\")));
         } else {
-            cmd.arg(raw_path);
+            cmd.raw_arg(format!("\"{native}\""));
         }
         cmd.spawn().map_err(|e| format!("无法打开资源管理器: {e}"))?;
         return Ok(());

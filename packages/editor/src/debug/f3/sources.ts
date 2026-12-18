@@ -19,6 +19,7 @@ import * as reg from '@/engine/registry';
 import {frameBudgetMs} from '../budget';
 import {describeBlock} from '../session';
 import {cpuPressure, refreshHz, summarize, type Sample, type Summary} from './meter';
+import {growBoxes} from './look';
 import {evaluate, exprById, exprCost, readingOf} from './expr';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -104,11 +105,17 @@ const mb = (bytes: number | null): Reading | null => {
 
 const xy = (x: number, y: number): string => `${signed(x.toFixed(1))}, ${signed(y.toFixed(1))}`;
 
-/** 一个变量的值写成一项：数、字串（带引号）、列表（项数和最后一项）。 */
+/**
+ * 一个变量的值写成一项：数、字串（带引号）、列表（项数和最后一项）。
+ *
+ * 框固定大小时字串截在 40 字、列表最后一项截在 14 字；框随内容撑大时（#811）要把内容露全，放宽到
+ * 几百字 —— 仍然留个上限，几万字的字串（存档、地图数据）照样写满舞台没有意义。
+ */
 export const readValue = (value: Any, fmt?: NumberFormat): Reading => {
+    const grow = growBoxes();
     if (Array.isArray(value)) {
         const last = value.length ? String(value[value.length - 1]) : '';
-        return {text: t('{n} 项', {n: value.length}), unit: value.length ? `「${short(last, 14)}」` : '', num: value.length};
+        return {text: t('{n} 项', {n: value.length}), unit: value.length ? `「${short(last, grow ? 120 : 14)}」` : '', num: value.length};
     }
     if (typeof value === 'number') {
         return {text: fmtNum(value, fmt), num: value};
@@ -122,7 +129,7 @@ export const readValue = (value: Any, fmt?: NumberFormat): Reading => {
         const n = Number(s);
         return {text: fmt && fmt !== 'raw' ? fmtNum(n, fmt) : signed(s), num: n};
     }
-    return {text: `"${short(s, 40)}"`, tone: 'str'};
+    return {text: `"${short(s, grow ? 400 : 40)}"`, tone: 'str'};
 };
 
 /* ---- 系统信息：一次算好，不跟着帧变 ---------------------------------------- */

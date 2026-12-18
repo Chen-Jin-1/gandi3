@@ -480,14 +480,14 @@ class InputManager {
         return r;
     }
 
-    _press (source, value, at) {
+    _press (source, value, at, noteDevice = true) {
         const r = this._rec(source);
         r.value = value;
         if (r.down) return;
         r.down = true;
         r.pressedAt = at;
         r.since = this.now();
-        this._noteDevice(S.deviceOfSource(source));
+        if (noteDevice) this._noteDevice(S.deviceOfSource(source));
     }
 
     _release (source, at) {
@@ -539,11 +539,17 @@ class InputManager {
         else this._release(source, this.frame + 1);
     }
 
-    /** io/mouse.js 转过来的鼠标按钮事件。 */
-    onMouseButton (button, isDown) {
+    /**
+     * io/mouse.js 转过来的鼠标按钮事件。
+     * @param {number} button 按钮
+     * @param {boolean} isDown 按下 / 松开
+     * @param {boolean} [fromTouch] 手指点舞台模拟出来的：照样算「按下鼠标左键」，但不把当前设备换成键鼠，
+     *   不然手机上一点舞台，触屏控件就收起来了（#792）
+     */
+    onMouseButton (button, isDown, fromTouch = false) {
         if (!this.active) return;
         const source = S.mouseSourceOf(button);
-        if (isDown) this._press(source, 1, this.frame + 1);
+        if (isDown) this._press(source, 1, this.frame + 1, !fromTouch);
         else this._release(source, this.frame + 1);
     }
 

@@ -26,7 +26,7 @@
  * 这个文件里。
  */
 
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {Instrument, Score, Track} from '../model/types';
 import {
     addTrack, duplicateTrack, removeTrack, reorderTracks, updateTrack
@@ -271,8 +271,11 @@ const rowsOf = (
 };
 
 export interface InstrumentPickerProps {
-    /** 挂在哪（视口坐标）。调用方通常给按钮的左下角。 */
-    at: {x: number; y: number};
+    /**
+     * 挂在哪（视口坐标）。调用方通常给按钮的左下角，`top` 是按钮的上沿：下面放不下时
+     * 改成往上弹，底边贴在 `top` 上方（没给就贴在 `y` 上方）。
+     */
+    at: {x: number; y: number; top?: number};
     value: Instrument;
     onChange: (instrument: Instrument) => void;
     onClose: () => void;
@@ -325,6 +328,29 @@ export const InstrumentPicker: React.FC<InstrumentPickerProps> = ({
     }, []);
     const ref = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    /*
+     * 实际摆在哪。挂在按钮下面，靠近屏幕底部时下面放不下，就翻到按钮上面（#783）；
+     * 上面也放不下就贴着视口夹住。画之前量（layout effect），不会先闪一下再跳。
+     */
+    const [place, setPlace] = useState<{left: number; top: number; up: boolean}>(
+        {left: at.x, top: at.y, up: false});
+    useLayoutEffect(() => {
+        const el = ref.current;
+        if (!el) {
+            return;
+        }
+        const margin = 8;
+        // 量排版尺寸，不用 getBoundingClientRect：弹出动画一开始是缩小的，量到的高度偏小，翻上去会压住按钮。
+        const width = el.offsetWidth;
+        const height = el.offsetHeight;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const above = (at.top ?? at.y) - 4;
+        const up = at.y + height > vh - margin && above - height >= margin;
+        const top = up ? above - height : Math.max(margin, Math.min(at.y, vh - margin - height));
+        const left = Math.max(margin, Math.min(at.x, vw - margin - width));
+        setPlace(was => (was.left === left && was.top === top && was.up === up ? was : {left, top, up}));
+    }, [at.x, at.y, at.top]);
     const [query, setQuery] = useState('');
     const drums = value.type === 'gm' && value.drums === true;
     const program = value.type === 'gm' ? value.program : -1;
@@ -549,7 +575,8 @@ export const InstrumentPicker: React.FC<InstrumentPickerProps> = ({
     const missing = missingVariant(value);
 
     return (
-        <div className="s2-inst-pick" ref={ref} style={{left: at.x, top: at.y}}>
+        <div className={`s2-inst-pick${place.up ? ' is-up' : ''}`} ref={ref}
+            style={{left: place.left, top: place.top}}>
             {/*
               * 选库排在最上面。
               *
@@ -1123,7 +1150,7 @@ const TrackList: React.FC<TrackListProps> = ({
     const [dragId, setDragId] = useState<string | null>(null);
     const [overId, setOverId] = useState<string | null>(null);
     const [menu, setMenu] = useState<MenuState | null>(null);
-    const [picker, setPicker] = useState<{trackId: string; x: number; y: number} | null>(null);
+    const [picker, setPicker] = useState<{trackId: string; x: number; y: number; top?: number} | null>(null);
 
     const anySolo = score.tracks.some(t => t.solo);
     /*
@@ -1215,7 +1242,7 @@ const TrackList: React.FC<TrackListProps> = ({
                             // 挂在按钮的左下角，而不是指针位置：键盘打开时也有个准。
                             const box = (e.currentTarget as Element).getBoundingClientRect();
                             onSelect(track.id);
-                            setPicker({trackId: track.id, x: box.left, y: box.bottom + 4});
+                            setPicker({trackId: track.id, x: box.left, y: box.bottom + 4, top: box.top});
                         }}
                         dnd={dnd}
                     />

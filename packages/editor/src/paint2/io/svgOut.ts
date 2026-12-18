@@ -672,9 +672,10 @@ const writeNode = (node: SceneNode, out: string[], defs: Defs, parent: Mat): voi
         const source = authoredCorners ? ` data-p2-corners="${escape(authoredCorners)}"` : '';
         const shared = `${idAttr(node)}${transformAttr(node.transform)}${look}${source}`;
 
-        if (fills.length === 0 && strokes.length === 0) {
-            return;
-        }
+        /*
+         * 没有填充也没有描边的照样写（下面那一支写成 fill="none"）：看不见，但它占着造型的
+         * 范围，常被拿来撑大造型、摆旋转中心；以前在这里直接跳过，存一次图形就没了（#771）。
+         */
 
         /*
          * The ordinary shape -- one fill, one stroke -- is one element.

@@ -855,7 +855,9 @@ Blockly.BlockSvg.prototype.render = function(opt_bubble) {
 
   // Position the Scratch Block Comment Icon at the end of the block
   if (scratchCommentIcon) {
-    var iconX = this.RTL ? -inputRows.rightEdge : inputRows.rightEdge;
+    var rightEdge = (this.type == Blockly.PROCEDURES_DEFINITION_BLOCK_TYPE &&
+        this.defineRightEdge_) ? this.defineRightEdge_ : inputRows.rightEdge;
+    var iconX = this.RTL ? -rightEdge : rightEdge;
     var inputMarginY = inputRows[0].height / 2;
     scratchCommentIcon.renderIcon(iconX, inputMarginY);
   }
@@ -1982,6 +1984,9 @@ Blockly.BlockSvg.prototype.renderDefineBlock_ = function(steps, inputRows,
   // Draw the top and the right corner of the hat.
   steps.push('H', rightSide);
   steps.push(Blockly.BlockSvg.TOP_RIGHT_CORNER_DEFINE_HAT);
+  // 定义帽子画出来的右边由里面那块原型的宽度定，和 inputRows.rightEdge（带 C 口积木的最小
+  // 宽度）对不上：短的定义比它窄，长的比它宽。积木注释的连线从这里起（#821）。
+  this.defineRightEdge_ = rightSide + Blockly.BlockSvg.DEFINE_HAT_CORNER_RADIUS;
   // 光标（下一块积木接上来的位置）总共往下走 4 个格；画出来的右边要扣掉
   // renderDrawBottom_ 紧接着画的那个右下圆角，两者才对得齐。原来写死成
   // 3 格 + 1 格，只在圆角恰好等于 1 格（Scratch 默认）时相等 —— 主题把圆角

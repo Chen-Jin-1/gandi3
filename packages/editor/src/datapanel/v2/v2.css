@@ -816,6 +816,12 @@ body.gdp2-resizing { cursor: col-resize !important; user-select: none; }
 .gdp2-bars i.is-on { background: color-mix(in srgb, var(--g-accent) 75%, var(--g-text)); }
 .gdp2-recent { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
+/* 详情栏里「发送时带的参数」：一行一个，序号 + 输入框 + 去掉 */
+.gdp2-bargs { display: flex; flex-direction: column; gap: 6px; }
+.gdp2-barg { display: grid; grid-template-columns: 16px minmax(0, 1fr) 28px; align-items: center; gap: 6px; }
+.gdp2-barg .gdp2-input { width: 100%; min-width: 0; }
+.gdp2-barg-add { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; }
+
 /* 详情栏里的发送方 / 接收方：一行一个角色，点了跳到积木 */
 .gdp2-brefs { display: flex; flex-direction: column; margin: 0 -8px; }
 .gdp2-bstat { display: flex; height: 32px; align-items: flex-end; margin-bottom: 8px; }

@@ -1,6 +1,9 @@
 import type {PanelKind} from '@/panels/registry';
 import type {NavIcon} from './navIcons';
 import type {BarEntry} from './barPrefs';
+import type {Placement} from '@/engine/types';
+import type {PanelExtra} from '@/engine/registry';
+import {isPluginBarEntry, type PluginBarEntry, type PluginBarSeed} from './barPrefsModel';
 import {tm} from '@/i18n';
 
 /**
@@ -26,6 +29,11 @@ export interface BarItem {
     group: '编辑器' /* @i18n-ignore */ | '应用' | '其它';
     /** 一句话说明，设置里显示。 */
     hint?: string;
+    /**
+     * 插件登记的条目（`registerPanelWith(…, {barEntry: true})`）：图标、名字都是插件给的，
+     * label 原样显示、不过 t()；icon 那一栏不用，画 `plugin.icon`。
+     */
+    plugin?: {pluginId: string; icon?: string; placement?: Placement};
 }
 
 /*
@@ -84,6 +92,28 @@ export const BAR_ITEMS: BarItem[] = [
 export const itemOf = (entry: BarEntry): BarItem | undefined =>
     BAR_ITEMS.find(x => x.entry === entry);
 
-/** 扩展库不是一个 dock 面板，单独处理；其余的都是。 */
+/** 扩展库不是一个 dock 面板，插件条目走插件面板那一路；其余的都是内置面板。 */
 export const isPanelEntry = (entry: BarEntry): entry is PanelKind =>
-    entry !== 'extensions';
+    entry !== 'extensions' && !isPluginBarEntry(entry);
+
+/** 这块插件面板登记了顶栏条目吗（`bar: false` 的一律不算，行为和以前一样）。 */
+export const isPluginBarPanel = (extra: PanelExtra): extra is PanelExtra & {panelId: PluginBarEntry} =>
+    !!extra.barEntry && extra.bar !== false && isPluginBarEntry(extra.panelId);
+
+/** 插件面板 → 顶栏条目。 */
+export const pluginBarItem = (extra: PanelExtra & {panelId: PluginBarEntry}): BarItem => ({
+    entry: extra.panelId,
+    // 不用：插件条目画 plugin.icon（见 PluginBar 的 button）
+    icon: 'extension',
+    label: extra.title,
+    group: '其它' /* @i18n-ignore */,
+    hint: extra.hint,
+    plugin: {pluginId: extra.pluginId, icon: extra.icon, placement: extra.placement}
+});
+
+/** 这一刻装着的插件条目，给 barPrefs.syncPluginEntries。 */
+export const pluginBarSeeds = (extras: PanelExtra[]): PluginBarSeed[] =>
+    extras.filter(isPluginBarPanel).map(extra => ({
+        entry: extra.panelId,
+        pinned: typeof extra.barEntry === 'object' && !!extra.barEntry.pinned
+    }));

@@ -545,6 +545,11 @@
     animation: s2-pop var(--s2-t-slow) var(--s2-out) backwards;
 }
 
+/* 下面放不下、翻到按钮上面时，从按钮那一角往上长。 */
+.s2-inst-pick.is-up {
+    transform-origin: bottom left;
+}
+
 .s2-inst-search {
     width: 100%;
 }

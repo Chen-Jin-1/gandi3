@@ -19,6 +19,8 @@ export type LookStyle = 'refined' | 'classic' | 'minimal';
 export type Grouping = 'section' | 'row' | 'none';
 export type ColWidth = 'auto' | 'narrow' | 'wide';
 export type HeroKind = 'fps' | 'frame' | 'none';
+/** 框的大小：固定栏宽、放不下的截断；或者按内容撑大（像原版的变量监视器），到头了换行。 */
+export type BoxFit = 'fixed' | 'grow';
 
 export interface LookValues {
     group: Grouping;
@@ -37,6 +39,7 @@ export interface LookValues {
     /** 离舞台边的距离，px（按 11.5px 字号时） */
     margin: number;
     colWidth: ColWidth;
+    fit: BoxFit;
     hero: HeroKind;
 }
 
@@ -77,7 +80,8 @@ export const readTheme = (): ThemeTokens => {
 
 /** 一种样式的默认值（主题相关的那几项现算）。 */
 export const styleDefaults = (style: LookStyle, theme: ThemeTokens): LookValues => {
-    const common = {size: 1, accent: '', margin: 10, colWidth: 'auto' as ColWidth, hero: 'fps' as HeroKind};
+    const common = {size: 1, accent: '', margin: 10, colWidth: 'auto' as ColWidth, fit: 'fixed' as BoxFit,
+        hero: 'fps' as HeroKind};
     if (style === 'classic') {
         return {...common, group: 'row', radius: 0, opacity: 0.75, blur: 0, border: false, numFont: 'mono', margin: 6};
     }
@@ -151,6 +155,7 @@ const clampValues = (v: Partial<LookValues>): Partial<LookValues> => {
     if (typeof v.accent === 'string') out.accent = v.accent.slice(0, 40);
     if (typeof v.margin === 'number') out.margin = Math.max(0, Math.min(40, v.margin));
     if (v.colWidth && ['auto', 'narrow', 'wide'].includes(v.colWidth)) out.colWidth = v.colWidth;
+    if (v.fit === 'fixed' || v.fit === 'grow') out.fit = v.fit;
     if (v.hero && ['fps', 'frame', 'none'].includes(v.hero)) out.hero = v.hero;
     return out;
 };
@@ -161,6 +166,12 @@ export const effectiveLook = (theme: ThemeTokens = readTheme()): LookValues & {s
     ...clampValues(doc.overrides[doc.style] || {}),
     style: doc.style
 });
+
+/**
+ * 框是不是随内容撑大。取数路径上每个变量都问一次，所以只看存的那一项，不去算整份外观
+ * （三种样式的默认都是固定大小）。
+ */
+export const growBoxes = (): boolean => doc.overrides[doc.style]?.fit === 'grow';
 
 /** 这一项是不是改过（外观面板上没改过、又取自主题的那几项标「主题」）。 */
 export const isOverridden = (key: keyof LookValues): boolean => key in (doc.overrides[doc.style] || {});

@@ -9,6 +9,15 @@ import {clear, onRequest, type AnyRequest, type Request, type ScopeRequest} from
 import './variable-dialog.css';
 import {t} from '@/i18n';
 
+/** 作品里有几个场景（卸载的也算）。 */
+const sceneCount = (): number => {
+    try {
+        return engine.vm.runtime.scenes?.list?.().length ?? 1;
+    } catch {
+        return 1;
+    }
+};
+
 /**
  * Naming a variable.
  *
@@ -172,9 +181,11 @@ const Prompt: React.FC<{request: Request; onDone: () => void}> = ({request, onDo
     const [category, setCategory] = useState(
         request.showCategory ? categoryOfName(request.defaultValue) : ''
     );
+    // 只有一个场景时「仅本场景」和「全局」没有区别，不出这一档（#787）：对话框和原版一样只有两档
+    const multiScene = sceneCount() > 1;
     // 默认「仅本场景」：多场景作品里，一个变量多半是给一关用的。舞台上也是这一
-    // 档，只有「仅本角色」在舞台上讲不通。
-    const [scope, setScope] = useState<Scope>('scene');
+    // 档，只有「仅本角色」在舞台上讲不通。单场景时默认全局。
+    const [scope, setScope] = useState<Scope>(multiScene ? 'scene' : 'global');
     const [error, setError] = useState<string | null>(null);
     const [closing, setClosing] = useState(false);
     const input = useRef<HTMLInputElement>(null);
@@ -280,8 +291,8 @@ const Prompt: React.FC<{request: Request; onDone: () => void}> = ({request, onDo
      * 选中态有边框和勾在说话。
      */
     const choices: Array<{id: Scope; name: string; hint: string; off?: boolean}> = [
-        {id: 'global', name: t('全局{noun}', {noun}), hint: t('所有场景共用')},
-        {id: 'scene', name: t('仅本场景'), hint: t('仅存在于此场景')},
+        {id: 'global', name: t('全局{noun}', {noun}), hint: multiScene ? t('所有场景共用') : t('所有角色都能用')},
+        ...(multiScene ? [{id: 'scene' as Scope, name: t('仅本场景'), hint: t('仅存在于此场景')}] : []),
         {
             id: 'local',
             name: t('仅本角色'),
@@ -536,9 +547,11 @@ const ScopePrompt: React.FC<{request: ScopeRequest; onDone: () => void}> = ({req
     };
 
     const said = consequence();
+    // 单场景作品不出「仅本场景」；已经是这一档的（多场景作品删到只剩一个）照样画出来，不然看不出它现在是什么
+    const showScene = sceneCount() > 1 || current === 'scene';
     const choices: Array<{id: Scope; name: string; hint: string; off?: boolean}> = [
-        {id: 'global', name: t('全局{noun}', {noun}), hint: t('所有场景共用')},
-        {id: 'scene', name: t('仅本场景'), hint: t('仅存在于此场景')},
+        {id: 'global', name: t('全局{noun}', {noun}), hint: showScene ? t('所有场景共用') : t('所有角色都能用')},
+        ...(showScene ? [{id: 'scene' as Scope, name: t('仅本场景'), hint: t('仅存在于此场景')}] : []),
         {
             id: 'local',
             name: t('仅本角色'),

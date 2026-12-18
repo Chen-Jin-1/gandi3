@@ -27,6 +27,11 @@
     -webkit-tap-highlight-color: transparent;
 }
 
+/* 舞台全屏时设置对话框抬到 405/410（见 settings.css），小键盘跟着压过它们。 */
+:root[data-stage-full] .g-numpad {
+    z-index: 415;
+}
+
 /* 框里现在是什么：框本身常常很窄、又被手指挡着，这里放大写一遍。 */
 .g-numpad-display {
     display: flex;

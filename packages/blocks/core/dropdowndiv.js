@@ -282,6 +282,7 @@ Blockly.DropDownDiv.getPositionMetrics = function(primaryX, primaryY, secondaryX
   var content = Blockly.DropDownDiv.content_;
   if (content) {
     content.style.maxHeight = '';
+    content.style.overflowY = '';
   }
   var boundPosition = Blockly.DropDownDiv.boundsElement_.getBoundingClientRect();
 
@@ -293,6 +294,19 @@ Blockly.DropDownDiv.getPositionMetrics = function(primaryX, primaryY, secondaryX
   // renderX, renderY will eventually be the final rendered position of the box.
   var renderX, renderY, renderedSecondary;
   var boundBottom = boundPosition.top + boundSize.height;
+  /*
+   * 工作区上下都放不下整张菜单时，竖向改按整个窗口算（#793）。菜单挂在 body 上，越出工作区
+   * 盖住旁边的面板没关系；只按工作区算的话，矮的工作区（社区里嵌的编辑器、积木在底边附近）
+   * 菜单被压成只露两三项。窗口也放不下才在窗口里夹高度、里面滚动（#691）。
+   */
+  if (primaryY + divSize.height + Blockly.DropDownDiv.PADDING_Y > boundBottom &&
+      secondaryY - divSize.height - Blockly.DropDownDiv.PADDING_Y < boundPosition.top) {
+    var viewH = window.innerHeight || document.documentElement.clientHeight;
+    if (viewH > 0) {
+      boundPosition = {top: 0, left: boundPosition.left};
+      boundBottom = viewH;
+    }
+  }
   // Can the div fit inside the bounds if we render below the primary point?
   if (primaryY + divSize.height + Blockly.DropDownDiv.PADDING_Y > boundBottom) {
     // We can't fit below in terms of y. Can we fit above?
@@ -307,6 +321,8 @@ Blockly.DropDownDiv.getPositionMetrics = function(primaryX, primaryY, secondaryX
         var contentSize = goog.style.getSize(content);
         var chrome = Math.max(0, divSize.height - contentSize.height);
         content.style.maxHeight = Math.max(60, avail - chrome) + 'px';
+        // 内容层默认 overflow: hidden，夹矮之后不滚就只剩第一截（触屏数字键盘只露 7 8 9，#793）。
+        content.style.overflowY = 'auto';
         divSize = goog.style.getSize(div);
       }
       if (useAbove) {

@@ -70,33 +70,37 @@ const blocksVersion = (): string => {
     }
 };
 
-const copyBlocks = (outDir = 'dist') => ({
-    name: 'gandi-copy-blocks',
-    apply: 'build' as const,
-    configResolved(config: {build: {outDir: string}}) {
-        // Honor the final Vite output path, including CLI --outDir overrides.
-        outDir = config.build.outDir;
-    },
-    closeBundle() {
-        const baseOut = path.isAbsolute(outDir) ? outDir : path.join(here, outDir);
-        const out = path.join(baseOut, BLOCKS_DIR);
-        const files = BLOCK_FILES;
-        for (const file of files) {
-            const from = path.join(BLOCKS, file);
-            const to = path.join(out, file);
-            fs.mkdirSync(path.dirname(to), {recursive: true});
-            fs.copyFileSync(from, to);
+const copyBlocks = (fallbackOutDir = 'dist') => {
+    // 跟着 Vite 最后定下来的输出目录走：命令行的 --outDir（部署脚本用 dist-editor）不经过这里的参数，
+    // 按参数拷的话积木库落在 dist/blocks，线上编辑器打开就是「积木加载失败」（2026-12-12 上线过一次）。
+    let outDir = fallbackOutDir;
+    return {
+        name: 'gandi-copy-blocks',
+        apply: 'build' as const,
+        configResolved(config: {build: {outDir: string}}) {
+            outDir = config.build.outDir;
+        },
+        closeBundle() {
+            const baseOut = path.isAbsolute(outDir) ? outDir : path.join(here, outDir);
+            const out = path.join(baseOut, BLOCKS_DIR);
+            const files = BLOCK_FILES;
+            for (const file of files) {
+                const from = path.join(BLOCKS, file);
+                const to = path.join(out, file);
+                fs.mkdirSync(path.dirname(to), {recursive: true});
+                fs.copyFileSync(from, to);
+            }
+            // The icons and cursors Blockly asks for by URL.
+            fs.cpSync(path.join(BLOCKS, 'media'), path.join(out, 'media'), {recursive: true});
+            const size = files.reduce(
+                (n, file) => n + fs.statSync(path.join(out, file)).size, 0
+            );
+            // eslint-disable-next-line no-console
+            console.log(`  copied blocks -> ${path.relative(here, baseOut) || '.'}/${BLOCKS_DIR} ` +
+                `(${(size / 1048576).toFixed(1)} MB of script + media)`);
         }
-        // The icons and cursors Blockly asks for by URL.
-        fs.cpSync(path.join(BLOCKS, 'media'), path.join(out, 'media'), {recursive: true});
-        const size = files.reduce(
-            (n, file) => n + fs.statSync(path.join(out, file)).size, 0
-        );
-        // eslint-disable-next-line no-console
-        console.log(`  copied blocks -> ${outDir}/${BLOCKS_DIR} ` +
-            `(${(size / 1048576).toFixed(1)} MB of script + media)`);
-    }
-});
+    };
+};
 
 /*
  * 嵌入包（`vite build --mode embed`，见 src/embed/index.ts）：给别的网站同页挂载用。

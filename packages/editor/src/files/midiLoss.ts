@@ -1,7 +1,11 @@
 import type {Instrument, Score} from '@/sound2/model/types';
 import {defaultTrackEffects} from '@/sound2/model/score';
-import {isDrumTrack} from '@/sound2/io/midiOut';
+import {isDrumTrack, sharedChannelTracks} from '@/sound2/io/midiOut';
 import {t} from '@/i18n';
+
+/** 旋律轨超出 MIDI 通道数时的说明（#785）：保存到 .mid 文件和下载导出共用这一句。 */
+export const midiChannelNote = (count: number): string =>
+    t('MIDI 最多 16 个通道（第 10 个留给鼓），超出的 {count} 条轨道会和前面的轨道共用通道和乐器', {count});
 
 const representableInstrument = (instrument: Instrument): boolean =>
     (instrument.type === 'gm' && !(instrument.drums && instrument.variant)) ||
@@ -20,6 +24,8 @@ export const midiLosses = (score: Score): string[] => {
             !!region.audio || (region.instrument && (!representableInstrument(region.instrument) ||
                 drumInstrument(region.instrument) !== isDrumTrack(track)))));
     if (badTracks.length) losses.push(t('{count} 条自制音色/音频轨无法还原为 MIDI 乐器', {count: badTracks.length}));
+    const shared = sharedChannelTracks(score);
+    if (shared) losses.push(midiChannelNote(shared));
     // Default reverb is an importer/editor baseline, not a user-added MIDI loss.
     // Ignore effect identity: ids do not change its audible settings.
     const effectSettings = (effects: typeof score.tracks[number]['effects']): string =>

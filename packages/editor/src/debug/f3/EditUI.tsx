@@ -609,6 +609,10 @@ export const LookPanel: React.FC<{embedded?: boolean}> = ({embedded}) => {
                 <Seg value={look.colWidth} options={[['auto', t('自动')], ['narrow', t('窄')], ['wide', t('宽')]]} onChange={v => setLook({colWidth: v})} />
             </div>
             <div className="f3e-slider">
+                <span className="f3e-k">{t('框的大小')}</span>
+                <Seg value={look.fit} options={[['fixed', t('固定大小')], ['grow', t('随内容撑大')]]} onChange={v => setLook({fit: v})} />
+            </div>
+            <div className="f3e-slider">
                 <span className="f3e-k">{t('大号读数')}</span>
                 <Seg value={look.hero} options={[['fps', t('帧率')], ['frame', t('每步耗时')], ['none', t('不显示')]]} onChange={v => setLook({hero: v})} />
             </div>

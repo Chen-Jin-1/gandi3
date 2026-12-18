@@ -328,12 +328,13 @@ export function createPhysicsRig(runtime, controller) {
         flushing = setTimeout(flush, 120);
     };
     // 绿旗按下去之前把攒着的都应用掉，起跑时形状是最新的
-    runtime.on('PROJECT_RUN_START', () => {
+    const onRunStart = () => {
         if (flushing) {
             clearTimeout(flushing);
         }
         flush();
-    });
+    };
+    runtime.on('PROJECT_RUN_START', onRunStart);
 
     /** 这一次没发成：忘掉「上一次发的是什么」，下一次整份重发。 */
     const forget = target => {
@@ -477,6 +478,19 @@ export function createPhysicsRig(runtime, controller) {
     };
     return {
         ...sync,
+        /*
+         * 监听要摘掉：运行时比扩展活得久（编辑器每开一次作品就重装一遍扩展），留着的这一个闭包
+         * 会把上一份扩展连同整个包的源码和编译产物一起攥住，每开一次作品多留几 MB。
+         */
+        dispose() {
+            runtime.off('PROJECT_RUN_START', onRunStart);
+            if (flushing) {
+                clearTimeout(flushing);
+                flushing = 0;
+            }
+            pending.clear();
+            sync.dispose();
+        },
         /**
          * 只同步这一只，而且马上生效：积木改了设置、下一块就要用到结果。
          * 作品没在跑时改动本来是攒着晚点发的（见 editIdle），这里把这一只攒着的也冲掉。

@@ -7,6 +7,7 @@ import {
 } from 'react-icons/lu';
 import {engine, targetById} from '@/vm/engine';
 import {exportAsset} from '@/files/exportAsset';
+import {canPasteInto, copyTo, pasteInto} from '@/files/clipboard';
 import {CostumeItem} from '@/vm/useAssets';
 import {NumberField} from '@/paint2/ui/bits';
 import ContextMenu, {type ContextMenuItem, type ContextMenuState} from '@/ui/ContextMenu';
@@ -22,7 +23,7 @@ import {uploadCostume} from '@/vm/upload';
 import {
     addAssetInto, copyAssetTo, deleteAsset, deleteAssetFolder,
     duplicateAsset,
-    listAssetFolders, moveAsset,
+    listAssetFolders, listAssets, moveAsset,
     onAssetFoldersChanged, renameAsset, reorderAsset
 } from '@/files/assets';
 import {
@@ -1755,6 +1756,40 @@ const Timeline: React.FC<Props> = ({
         if (cmd && key === 'a') {
             e.preventDefault();
             setPicked(shownList.map(c => c.id).filter((id): id is string => id !== null));
+            return;
+        }
+        /*
+         * Ctrl+C / Ctrl+V 复制粘贴造型（#803），用角色栏那份剪贴板（files/clipboard）：
+         * 在这里复制的造型也能粘到角色栏里的别的角色，反过来也一样。画板那边在造型条上
+         * 让开这两个键，也不把系统剪贴板里的图往画布上落。
+         */
+        if (cmd && !e.shiftKey && !e.altKey && key === 'c') {
+            e.preventDefault();
+            const item = costumes.find(c => c.index === shown);
+            if (item) {
+                copyTo({what: 'asset', kind: 'costume', targetId, assetName: item.rawName, name: item.name});
+                toast.success(t('已复制 {name}', {name: item.name}));
+            }
+            return;
+        }
+        if (cmd && !e.shiftKey && !e.altKey && key === 'v') {
+            e.preventDefault();
+            // 平铺时没有「这一层」，跟当前这张落在同一个文件夹。
+            const folder = flat ? (costumes.find(c => c.index === shown)?.folder ?? '') : path;
+            const place = {targetId, kind: 'costume' as const, folder};
+            if (!canPasteInto(place)) {
+                return;
+            }
+            const before = new Set(listAssets(targetId, 'costume').map(c => c.id));
+            costumeChange(targetId, t('粘贴'), () => pasteInto(place), selected)
+                .then(() => {
+                    engine.vm.emitTargetsUpdate?.();
+                    const made = listAssets(targetId, 'costume').find(c => !before.has(c.id));
+                    if (made) {
+                        onSelect(made.index);
+                    }
+                })
+                .catch((err: Error) => toast.error(err.message));
             return;
         }
         // Ctrl+Z 不在这里：画板先收到（同一块面板），由它决定撤画板的一步还是撤批量

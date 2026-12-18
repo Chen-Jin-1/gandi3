@@ -102,6 +102,11 @@ export const engineContextFor = (mod: PluginModule, undo: Array<() => void>, sco
 
         registerPanelWith: (panelId, title, render, options) => {
             const full = pluginReg.pluginPanelId(id, panelId);
+            if (options.barEntry && reg.getPanelExtra(full)?.barEntry) {
+                // 顶栏条目按 id 记位置：同一个 id 再登记一次会把前一个顶掉，所以后来的这次被拒，说一声
+                console.warn(`[plugins] 顶栏条目「${full}」已经登记过，这一次注册被忽略`);
+                return own(() => undefined);
+            }
             const offs = [
                 pluginReg.addPanel({pluginId: id, id: full, title, render}),
                 reg.addPanelExtra(id, full, title, options)

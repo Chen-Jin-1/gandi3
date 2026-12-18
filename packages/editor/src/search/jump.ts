@@ -81,6 +81,26 @@ const reveal = (ws: Any, targetId: string, dock: DockApi): void => {
     host?.closest?.('.dock-cell, .dock-float')?.scrollIntoView?.({block: 'nearest'});
 };
 
+/**
+ * 积木在收起的代码框里时先把框展开（#834）：收起的框把成员摘出了文档，不展开就定位到一条横条上，
+ * 什么也看不见。和用户点展开按钮走同一套（带动画、下面的东西跟着下移、一次撤销），
+ * 锁定的框也展开——这是用户自己要看它。只读状态（Blockly.locked）不改作品，保持原样。
+ */
+const openFrameOf = (block: Any): void => {
+    const B = blockly();
+    const frame = block.getRootBlock?.()?.frame_ ?? block.frame_;
+    if (!frame?.isCollapsed || B?.locked || typeof frame.setCollapsed !== 'function') {
+        return;
+    }
+    try {
+        B?.Events?.setGroup?.(true);
+        frame.setCollapsed(false, true);
+        frame.shiftNeighboursBelow_?.(false);
+    } finally {
+        B?.Events?.setGroup?.(false);
+    }
+};
+
 /** 高亮停多久；样式在 search.css 的 .gs-spot 那几条。 */
 const SPOT_MS = 2600;
 
@@ -96,6 +116,7 @@ export const spotlight = (ws: Any, blockId: string): void => {
     if (!block) {
         return;
     }
+    openFrameOf(block);
     const root: SVGGElement | null = block.getSvgRoot?.() ?? null;
     if (root) {
         root.classList.remove('gs-spot');

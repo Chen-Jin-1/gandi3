@@ -5,18 +5,22 @@ import {setSetting, useSettings} from '@/settings';
 import {onSaveNoticeNavigation} from '@/codemode/saveNotice';
 import {setViewMode} from '@/codemode/viewMode';
 import {findNode, isGroup, panelsIn} from '@/dock/model';
-import {panelId} from '@/panels/registry';
+import {panelId, type PanelKind} from '@/panels/registry';
 import {navIcons} from './navIcons';
 import PluginEntries from '@/plugins/PluginEntries';
-import {ExtensionDrawerItems} from '@/engine/DrawerExtras';
-import {useEngine} from '@/engine/registry';
+import {ExtensionDrawerItems, PanelIcon} from '@/engine/DrawerExtras';
+import {listPanelExtras, useEngine} from '@/engine/registry';
+import {openWithPlacement} from '@/engine/context';
 import {engine} from '@/vm/engine';
 import {useRunState} from '@/vm/useRunState';
-import {BAR_ITEMS, isPanelEntry, itemOf, type BarItem} from './barEntries';
 import {
-    movePinned, moveTo, resetBarPrefs, setTier, tierOf, useBarPrefs,
+    BAR_ITEMS, isPanelEntry, isPluginBarPanel, itemOf, pluginBarItem, pluginBarSeeds, type BarItem
+} from './barEntries';
+import {
+    movePinned, moveTo, resetBarPrefs, setTier, syncPluginEntries, tierOf, useBarPrefs,
     type BarEntry, type BarTier
 } from './barPrefs';
+import {isPluginBarEntry, visibleSlotToIndex} from './barPrefsModel';
 import './plugin-bar.css';
 import {t as i18nT} from '@/i18n';
 import {useStripOverflow} from './AppBar';
@@ -94,14 +98,36 @@ const PluginBar: React.FC<{
     }, [dock]); // eslint-disable-line react-hooks/exhaustive-deps
     const prefs = useBarPrefs();
     // 装上 / 卸掉引擎扩展时重画：装配页里有几页跟着它变（页签本身是内置的，一直在）
-    useEngine();
-    const shownItem = (entry: BarEntry): BarItem | undefined => itemOf(entry);
+    const engineVersion = useEngine();
+    /*
+     * 插件登记的顶栏条目（registerPanelWith 带 barEntry）。名单里记着的插件 id 这一刻没装着就查不到、
+     * 不画 —— 位置留在名单里，装回来就在原处（见 barPrefsModel）。
+     */
+    const pluginItems = new Map<BarEntry, BarItem>();
+    for (const extra of listPanelExtras()) {
+        if (isPluginBarPanel(extra)) {
+            pluginItems.set(extra.panelId, pluginBarItem(extra));
+        }
+    }
+    // 新装上的插件条目落进抽屉（或插件建议的顶栏）；装过的不动
+    useEffect(() => {
+        syncPluginEntries(pluginBarSeeds(listPanelExtras()));
+    }, [engineVersion]);
+    const shownItem = (entry: BarEntry): BarItem | undefined => itemOf(entry) ?? pluginItems.get(entry);
     const open = new Set(panelsIn(dock.layout));
     /*
      * 内置积木栏时独立的积木栏面板没有意义：开着就关掉，入口也不画；
      * 切回独立模式再把面板打开。
      */
     const {toolboxMode, hoverExpand} = useSettings();
+    /** 这一格此刻画不画：名单里有、但插件没装着或内置积木栏模式下的「积木栏」不画。 */
+    const visible = (entry: BarEntry): boolean =>
+        !!shownItem(entry) && !(toolboxMode === 'embedded' && entry === 'toolbox');
+    /** 某一层里看得见的条目，按名单的顺序。 */
+    const shownIn = (tier: BarTier): BarItem[] => prefs[tier]
+        .filter(visible)
+        .map(shownItem)
+        .filter((x): x is BarItem => !!x);
     const modeWas = useRef(toolboxMode);
     useEffect(() => {
         const id = panelId('toolbox');
@@ -272,10 +298,13 @@ const PluginBar: React.FC<{
         return () => window.removeEventListener('keydown', onKey);
     }, [drawer, editing, dragging]);
 
-    const isOn = (entry: BarEntry): boolean =>
-        (entry === 'extensions'
-            ? !!extensionsOpen
-            : open.has(panelId(entry)));
+    const isOn = (entry: BarEntry): boolean => {
+        if (entry === 'extensions') {
+            return !!extensionsOpen;
+        }
+        // 插件条目的 id 就是它那块面板的 dock id
+        return open.has(isPluginBarEntry(entry) ? entry : panelId(entry));
+    };
 
     /*
      * 开关：开着就关掉，关着就打开。
@@ -285,6 +314,15 @@ const PluginBar: React.FC<{
     const toggle = (entry: BarEntry): void => {
         if (entry === 'extensions') {
             onExtensions();
+            return;
+        }
+        if (isPluginBarEntry(entry)) {
+            // 和抽屉「扩展」一组那一格同一个开法：按插件给的落位（placement）开
+            if (open.has(entry)) {
+                dock.close(entry);
+            } else {
+                openWithPlacement(entry, pluginItems.get(entry)?.plugin?.placement);
+            }
             return;
         }
         if (!isPanelEntry(entry)) {
@@ -387,7 +425,7 @@ const PluginBar: React.FC<{
         const apps = BAR_ITEMS.filter(x => x.group === '应用' && isPanelEntry(x.entry));
         const mine = apps.find(x => x.entry === entry);
         const sibling = apps
-            .map(other => panelId(other.entry as Exclude<BarEntry, 'extensions'>))
+            .map(other => panelId(other.entry as PanelKind))
             .find(other => other !== id && open.has(other));
         if (mine && sibling) {
             dock.openBeside(id, sibling);
@@ -602,8 +640,9 @@ const PluginBar: React.FC<{
         if (barEl) {
             const r = barEl.getBoundingClientRect();
             if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-                const slots = [...barEl.querySelectorAll<HTMLElement>('.pb-item')]
-                    .filter(el => !el.classList.contains('pb-more') && el.dataset.entry !== 'extensions');
+                // 只数那一排的开关：「全部功能」、扩展库、registerEntry 画的插件按钮（没有 data-entry）都不算
+                const slots = [...barEl.querySelectorAll<HTMLElement>('.pb-item[data-entry]')]
+                    .filter(el => el.dataset.entry !== 'extensions');
                 setDropAt(slotIndexAt(slots, x, y));
                 setDropZone(null);
                 return;
@@ -655,7 +694,8 @@ const PluginBar: React.FC<{
         // 起点：按下就动的话手一抖就换了位置，走够几像素才算真在拖。
         const from = {x: e.clientX, y: e.clientY};
         const tier = tierOf(entry);
-        origin.current = {zone: tier, index: Math.max(0, prefs[tier].indexOf(entry))};
+        // 起点按「看得见的第几个」记：空位画在看得见的格子之间
+        origin.current = {zone: tier, index: Math.max(0, shownIn(tier).findIndex(x => x.entry === entry))};
         let dragged = false;
         const move = (ev: PointerEvent): void => {
             if (!dragged &&
@@ -684,7 +724,7 @@ const PluginBar: React.FC<{
             const settle = (): void => {
                 if (apply) {
                     if (zone && at !== null) {
-                        moveTo(entry, zone, at);
+                        moveTo(entry, zone, visibleSlotToIndex(prefs[zone], entry, at, visible));
                     } else if (at !== null) {
                         movePinned(entry, stripIndexToPinned(entry, at));
                     } else if (zone) {
@@ -731,17 +771,11 @@ const PluginBar: React.FC<{
      * 顶栏那一排的空位序号换算成名单里的序号。
      *
      * 扩展库单独画在分隔线后面，不参与那一排的排序，所以那一排的序号是在「去掉扩展
-     * 库、去掉正拖着的」之后数的；名单（place 会先把正拖着的摘掉）里要跳过扩展库。
+     * 库、去掉正拖着的」之后数的；名单（place 会先把正拖着的摘掉）里要跳过扩展库，
+     * 也要跳过没画出来的（没装着的插件留下的 id、内置积木栏时的「积木栏」）。
      */
-    const stripIndexToPinned = (entry: BarEntry, at: number): number => {
-        const list = prefs.pinned.filter(x => x !== entry);
-        const before = list.filter(x => x !== 'extensions')[at];
-        if (before !== undefined) {
-            return list.indexOf(before);
-        }
-        const ext = list.indexOf('extensions');
-        return ext >= 0 ? ext : list.length;
-    };
+    const stripIndexToPinned = (entry: BarEntry, at: number): number =>
+        visibleSlotToIndex(prefs.pinned, entry, at, visible, 'extensions');
 
     /** 正被拖着（真挪动了）的那个：各处名单里都不画它。 */
     const holding: BarEntry | null = moved ? dragging : null;
@@ -789,6 +823,9 @@ const PluginBar: React.FC<{
         }
         const on = isOn(item.entry);
         const tier = tierOf(item.entry);
+        // 插件条目：名字是插件给的，原样显示，不进翻译
+        const plugin = item.plugin;
+        const label = plugin ? item.label : i18nT(item.label);
         // 编辑时顶栏那一排也能拖（用来排序），所以两处都要挂拖拽。
         const edit = editing;
         const held = dragging === item.entry;
@@ -803,16 +840,19 @@ const PluginBar: React.FC<{
                     `pb-item${on && !edit ? ' is-on' : ''}` +
                     `${edit ? ` is-edit is-${tier}` : ''}` +
                     `${held ? ' is-held' : ''}` +
-                    `${running ? ' is-running' : ''}`
+                    `${running ? ' is-running' : ''}` +
+                    `${plugin ? ' is-plugin' : ''}`
                 }
                 title={edit
-                    ? i18nT('{label}：{p}，拖动可更改位置', {label: i18nT(item.label), p: TIER_NAME[tier]})
+                    ? (plugin
+                        ? i18nT('{label}（插件）：{p}，拖动可更改位置', {label, p: TIER_NAME[tier]})
+                        : i18nT('{label}：{p}，拖动可更改位置', {label, p: TIER_NAME[tier]}))
                     : quick
                         ? (run.running
-                            ? i18nT('{label}：右键停止作品', {label: i18nT(item.label)})
-                            : i18nT('{label}：右键运行作品', {label: i18nT(item.label)}))
-                        : (where === 'bar' ? i18nT(item.label) : undefined)}
-                aria-label={i18nT(item.label)}
+                            ? i18nT('{label}：右键停止作品', {label})
+                            : i18nT('{label}：右键运行作品', {label}))
+                        : (where === 'bar' ? label : (plugin ? item.hint : undefined))}
+                aria-label={label}
                 aria-pressed={edit ? undefined : on}
                 data-entry={item.entry}
                 data-where={where}
@@ -842,9 +882,12 @@ const PluginBar: React.FC<{
                     }
                 }}
             >
-                {navIcons[item.icon]}
-                {/* 名字来自 barEntries 里那张顶层表（tm 标记过），在这里翻。 */}
-                {where === 'drawer' ? <span className="pb-name">{i18nT(item.label)}</span> : null}
+                {plugin ? <PanelIcon icon={plugin.icon} title={item.label} /> : navIcons[item.icon]}
+                {/* 名字来自 barEntries 里那张顶层表（tm 标记过），在这里翻；插件条目原样。 */}
+                {where === 'drawer' ? <span className="pb-name">{label}</span> : null}
+                {/* 自定义时插件条目左上角一枚「插件」角标：告诉人这一格不是编辑器自带的 */}
+                {edit && plugin && where === 'drawer'
+                    ? <span className="pb-plugin-badge">{i18nT('插件', {_: '角标'})}</span> : null}
                 {/*
                   * 编辑时每格右上角一枚小牌子，写着它现在在哪一层。
                   *
@@ -858,10 +901,7 @@ const PluginBar: React.FC<{
     };
 
     /** 置顶那一排，按用户排的顺序。 */
-    const pinned = prefs.pinned
-        .map(shownItem)
-        .filter((x): x is BarItem => !!x)
-        .filter(x => !(toolboxMode === 'embedded' && x.entry === 'toolbox'));
+    const pinned = shownIn('pinned');
     /*
      * 顶栏放不下时，那一排（不含扩展库）末尾的几颗挪进抽屉，排在抽屉最前面。
      * 只是换个地方画，名单不动：窗口一宽它们自己回来。
@@ -878,9 +918,7 @@ const PluginBar: React.FC<{
      * 顺序按用户在编辑模式里排的来，也不再按用途分组：他既然特意把常用的挪到前面，
      * 展开时就该是那个样子；而一共就十来个，分不分组都一眼扫得完。
      */
-    const drawerItems = [...spilled, ...prefs.drawer
-        .map(shownItem)
-        .filter((x): x is BarItem => !!x)];
+    const drawerItems = [...spilled, ...shownIn('drawer')];
 
     return (
         <div
@@ -979,10 +1017,7 @@ const PluginBar: React.FC<{
                              * 己的顺序、只能按名册的固定次序 —— 可抽屉里一样有常用不
                              * 常用之分。现在三个名单各自有序，三区都能拖着排。
                              */
-                            const items = prefs[zone]
-                                .map(shownItem)
-                                .filter((x): x is BarItem => !!x)
-                                .filter(x => x.entry !== holding);
+                            const items = shownIn(zone).filter(x => x.entry !== holding);
                             const NOTE: Record<string, [string, string]> = {
                                 pinned: [i18nT('在顶栏'), i18nT('不用展开就能点，左右拖可以排顺序')],
                                 drawer: [i18nT('在抽屉里'), i18nT('展开后可见')],

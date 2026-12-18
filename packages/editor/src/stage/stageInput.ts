@@ -577,7 +577,9 @@ export const attachStageInput = (
             x: at[0],
             y: at[1],
             canvasWidth: rect.width,
-            canvasHeight: rect.height
+            canvasHeight: rect.height,
+            // 手指点的：输入系统照样当鼠标左键，但不切到键鼠设备（不然触屏控件一点舞台就收起来）
+            isTouch: touch
         });
         if (e.preventDefault) {
             // So a touch does not drag the page.
@@ -600,7 +602,7 @@ export const attachStageInput = (
      * 选中粒子之类的克隆体。点到克隆体选它的本体。
      */
     const onDoubleClick = (e: MouseEvent): void => {
-        if (!useEditorDragStyle() || projectRunning()) {
+        if (!useEditorDragStyle() || projectRunning() || !getSettings().stageDoubleClickSelects) {
             return;
         }
         updateRect();

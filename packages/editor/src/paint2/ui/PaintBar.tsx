@@ -180,9 +180,11 @@ const StyleControls: React.FC<{editor: Editor; fillable?: boolean}> = ({editor, 
                     min={0}
                     max={400}
                     scale={0.2}
-                    onChange={n => setStroke(was => (n > 0
-                        ? [was ? {...was, width: n} : fresh(hexOf(fill) ?? '#000000', n)]
-                        : []))}
+                    // 拉到 0 只是看不见，描边本身留着（跟右栏的「粗」一样）：以前到 0 就删掉描边，
+                    // 再拉回来只能新建一条黑的，原来的颜色丢了（#779）。
+                    onChange={n => setStroke(was => (was
+                        ? [{...was, width: n}]
+                        : n > 0 ? [fresh(hexOf(fill) ?? '#000000', n)] : []))}
                 />
             </div>
         </>
