@@ -25,7 +25,7 @@ import AudioFilePreview from './AudioFilePreview';
 import {getFileById, readFileBytes, writeFileBytesById} from '@/files/gandiFiles';
 import {decodeAudioFile, saveAudioAsWav, saveAudioMp3, saveAudioWav, saveMidiAsCopy} from '@/files/audioFiles';
 import {askChoice} from '@/ui/askChoice';
-import {midiLosses} from '@/files/midiLoss';
+import {midiChannelNote, midiLosses} from '@/files/midiLoss';
 import {
     currentAsset, onCurrentAssetChanged, onOpenSoundRequest, setCurrentAsset, takeOpenSoundRequest,
     type OpenSoundRequest
@@ -59,7 +59,7 @@ import InstrumentMaker from './InstrumentMaker';
 
 import {encodeWav, readChunks} from '../io/wav';
 import {parseMidiWithReport} from '../io/midiIn';
-import {writeMidi} from '../io/midiOut';
+import {sharedChannelTracks, writeMidi} from '../io/midiOut';
 import {
     addSound, bufferBySoundId, forkSound, lastSound, libraryInfo, onSoundsChanged,
     placeholderAudio, soundAssetId, soundBuffer, soundBytes, soundIdOf, soundItemId,
@@ -197,6 +197,13 @@ const AUDITION_INSTRUMENTS: {value: number; label: string}[] = [
 const EXPORT_RATE = 44100;
 const EXPORT_CHANNELS = 2;
 
+/** 导出 MIDI 后：旋律轨多过通道数时说一声，免得导出的乐器和编辑器里听到的对不上（#785）。 */
+const warnSharedChannels = (score: Score): void => {
+    const shared = sharedChannelTracks(score);
+    if (shared) {
+        toast.warn(midiChannelNote(shared));
+    }
+};
 
 /**
  * 两条声道一模一样的立体声，折成单声道**只是为了画**。
@@ -2095,6 +2102,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
             // 立刻撤销会让某些浏览器来不及开始下载，推到下一轮事件循环。
             setTimeout(() => URL.revokeObjectURL(url), 0);
             toast.success(i18nT('已导出 MIDI'));
+            warnSharedChannels(doc.score);
         } catch {
             toast.error('导出 MIDI 失败');
         }
@@ -2657,6 +2665,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                     return;
                 }
                 download(writeMidi(d.score), `${name}.mid`, 'audio/midi');
+                warnSharedChannels(d.score);
             }
             toast.success(i18nT('已导出'));
         } catch {

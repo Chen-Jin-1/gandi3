@@ -504,10 +504,15 @@ export const Slider: React.FC<{
     min: number;
     max: number;
     step?: number;
+    /**
+     * 鼠标拖动时吸附的间隔，默认同 step。方向键一下仍走 step：圆角这类量程随图形变的，
+     * 拖动要能停在小数上（#813），按键一下还是 1。
+     */
+    pickStep?: number;
     onChange: (value: number) => void;
     disabled?: boolean;
     title?: string;
-}> = ({value, min, max, step = 1, onChange, disabled, title}) => {
+}> = ({value, min, max, step = 1, pickStep, onChange, disabled, title}) => {
     const box = useRef<HTMLDivElement>(null);
     const [dragging, setDragging] = useState(false);
     const span = max - min;
@@ -516,8 +521,8 @@ export const Slider: React.FC<{
     const zero = min < 0 && max > 0 ? -min / span : 0;
     const lo = Math.min(zero, at ?? zero);
     const hi = Math.max(zero, at ?? zero);
-    const snap = (n: number): number => {
-        const stepped = step > 0 ? min + (Math.round((n - min) / step) * step) : n;
+    const snap = (n: number, by: number = step): number => {
+        const stepped = by > 0 ? min + (Math.round((n - min) / by) * by) : n;
         return round(Math.max(min, Math.min(max, stepped)));
     };
     const pick = (clientX: number): void => {
@@ -525,7 +530,8 @@ export const Slider: React.FC<{
         // 轨道两头各缩进半个把手（CSS 里的 6px），把手中心落在指针下。
         const width = rect ? rect.width - (2 * KNOB_INSET) : 0;
         if (!rect || width <= 0 || !(span > 0)) return;
-        const next = snap(min + (Math.max(0, Math.min(1, (clientX - rect.left - KNOB_INSET) / width)) * span));
+        const next = snap(min + (Math.max(0, Math.min(1, (clientX - rect.left - KNOB_INSET) / width)) * span),
+            pickStep ?? step);
         if (next !== value) onChange(next);
     };
     return (
@@ -579,8 +585,7 @@ export const Slider: React.FC<{
 
 /**
  * 标签 + 滑杆 + 数字框，一行。数字框收窄成固定宽度，滑杆吃剩下的地方；数字框照旧能打字、
- * 能横拖。`sliderMax` 只管滑杆的量程，数字框可以比它填得更大（圆角就是这样：滑杆到
- * 短边的一半为止，再大的数照样能打进去）。
+ * 能横拖。`sliderMax` 只管滑杆的量程，数字框可以比它填得更大。
  */
 export const SliderField: React.FC<{
     label: React.ReactNode;
@@ -590,6 +595,8 @@ export const SliderField: React.FC<{
     /** 滑杆的上限，默认就是 max。 */
     sliderMax?: number;
     step?: number;
+    /** 拖滑杆时吸附的间隔，默认同 step（见 Slider 的 pickStep）。 */
+    sliderStep?: number;
     scale?: number;
     suffix?: string;
     title?: string;
@@ -597,7 +604,7 @@ export const SliderField: React.FC<{
     onChange: (value: number) => void;
     /** 跟在数字框后面的东西（比如「应用」按钮）。 */
     children?: React.ReactNode;
-}> = ({label, value, min, max, sliderMax, step, scale, suffix, title, disabled, onChange, children}) => (
+}> = ({label, value, min, max, sliderMax, step, sliderStep, scale, suffix, title, disabled, onChange, children}) => (
     <div className="p2-field has-slider" title={title}>
         <span className="p2-field-label">{label}</span>
         <Slider
@@ -605,6 +612,7 @@ export const SliderField: React.FC<{
             min={min}
             max={sliderMax ?? max}
             step={step}
+            pickStep={sliderStep}
             disabled={disabled}
             onChange={onChange}
         />

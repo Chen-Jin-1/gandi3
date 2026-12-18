@@ -13,10 +13,11 @@ const compile = name => {
     const source = fs.readFileSync(path.join(root, `${name}.ts`), 'utf8');
     const output = ts.transpileModule(source, {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022}}).outputText
         .replaceAll("from './lifecycle'", "from './lifecycle.mjs'");
-    fs.writeFileSync(path.join(temp, `${name}.mjs`), output);
+    fs.writeFileSync(path.join(temp, `${path.basename(name)}.mjs`), output);
 };
 try {
-    for (const name of ['lifecycle', 'layout', 'host']) compile(name);
+    for (const name of ['lifecycle', 'layout', 'host', '../ui/barPrefsModel']) compile(name);
+    const bar = await import(pathToFileURL(path.join(temp, 'barPrefsModel.mjs')));
     const {PluginScope, snapshot} = await import(pathToFileURL(path.join(temp, 'lifecycle.mjs')));
     const {tileLayout, validateLayout} = await import(pathToFileURL(path.join(temp, 'layout.mjs')));
     const host = await import(pathToFileURL(path.join(temp, 'host.mjs')));
@@ -107,6 +108,30 @@ try {
     });
     await test('layout subscriptions unsubscribe cleanly', () => {
         let calls=0; const off=host.onPluginLayout(() => calls++); host.notifyPluginLayout(); off(); host.notifyPluginLayout(); assert.equal(calls,1);
+    });
+    await test('bar prefs keep plugin entries (even absent ones) and drop unknown built-ins', () => {
+        const known = ['stage', 'blocks', 'extensions'];
+        assert.deepEqual(bar.keepKnownEntries(['stage', 'gone', 'plugin:a/p', 'plugin:a/p', 'plugin:', 'plugin:x/', 3, 'comments'], known, ['comments']),
+            ['stage', 'plugin:a/p']);
+        assert.deepEqual(bar.keepKnownEntries('nope', known), []);
+        assert.equal(bar.isPluginBarEntry('plugin:a/b/c'), true);
+        assert.equal(bar.isPluginBarEntry('engine:x'), false);
+    });
+    await test('new plugin entries land in the drawer, pinned hints before extensions, known ones stay put', () => {
+        const prefs = {pinned: ['stage', 'extensions'], drawer: ['blocks'], hidden: ['plugin:old/p']};
+        assert.equal(bar.mergePluginEntries(prefs, [{entry: 'plugin:old/p', pinned: true}]), prefs, 'already placed: same object');
+        const next = bar.mergePluginEntries(prefs, [{entry: 'plugin:a/p'}, {entry: 'plugin:b/p', pinned: true}, {entry: 'plugin:a/p'}]);
+        assert.deepEqual(next, {pinned: ['stage', 'plugin:b/p', 'extensions'], drawer: ['blocks', 'plugin:a/p'], hidden: ['plugin:old/p']});
+        assert.deepEqual(prefs.drawer, ['blocks'], 'input untouched');
+    });
+    await test('visible slots map past absent plugin entries and keep extensions last', () => {
+        const list = ['stage', 'plugin:gone/p', 'blocks', 'plugin:a/p', 'extensions'];
+        const visible = x => x !== 'plugin:gone/p';
+        // 看得见的：stage, blocks, plugin:a/p（扩展库另算）
+        assert.equal(bar.visibleSlotToIndex(list, 'plugin:a/p', 0, visible, 'extensions'), 0);
+        assert.equal(bar.visibleSlotToIndex(list, 'plugin:a/p', 1, visible, 'extensions'), 2, 'before blocks, past the absent id');
+        assert.equal(bar.visibleSlotToIndex(list, 'plugin:a/p', 5, visible, 'extensions'), 3, 'end = before extensions');
+        assert.equal(bar.visibleSlotToIndex(['x', 'y'], 'z', 9, () => true), 2);
     });
     console.log(`\n${tests} plugin SDK tests passed`);
 } finally {

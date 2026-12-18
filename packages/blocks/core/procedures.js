@@ -530,6 +530,7 @@ Blockly.Procedures.applyProcedureMutation = function(procCode, ws, mutation) {
     for (var i = 0, caller; caller = callers[i]; i++) {
       var oldMutationDom = caller.mutationToDom();
       var oldMutation = oldMutationDom && Blockly.Xml.domToText(oldMutationDom);
+      var holder = caller.outputConnection && caller.outputConnection.targetBlock();
       caller.domToMutation(mutation);
       var newMutationDom = caller.mutationToDom();
       var newMutation = newMutationDom && Blockly.Xml.domToText(newMutationDom);
@@ -537,10 +538,35 @@ Blockly.Procedures.applyProcedureMutation = function(procCode, ws, mutation) {
         Blockly.Events.fire(new Blockly.Events.BlockChange(
             caller, 'mutation', null, oldMutation, newMutation));
       }
+      if (holder && !caller.getParent()) {
+        Blockly.Procedures.moveClearOf_(caller, holder);
+      }
     }
   } finally {
     Blockly.Events.setGroup(outerGroup);
   }
+};
+
+/**
+ * 布尔 ↔ 圆形返回值是同一种积木（procedures_call_with_return），不走 reshapeCallers_；
+ * domToMutation 换了输出类型，插着它的那一格不收新形状时积木库会悄悄把它拔下来（
+ * Connection.onCheckChanged_），却留在原地 —— 正好叠在「如果」的条件格上，看着还插着，其实已经
+ * 掉了，「如果」的条件是空的（#818 说的幽灵积木）。挪到它原来那串脚本的右边，一眼看得出它掉出来了。
+ * @param {!Blockly.Block} caller The call that was just unplugged.
+ * @param {!Blockly.Block} holder The block it was plugged into.
+ * @private
+ */
+Blockly.Procedures.moveClearOf_ = function(caller, holder) {
+  if (!caller.rendered || !holder.workspace || !caller.moveBy) {
+    return;
+  }
+  var root = holder.getRootBlock();
+  var rootXY = root.getRelativeToSurfaceXY();
+  var rootWidth = root.getHeightWidth().width;
+  var xy = caller.getRelativeToSurfaceXY();
+  var gap = Blockly.SNAP_RADIUS * 2;
+  var x = caller.RTL ? rootXY.x - rootWidth - gap : rootXY.x + rootWidth + gap;
+  caller.moveBy(x - xy.x, 0);
 };
 
 /**

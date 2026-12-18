@@ -23,9 +23,13 @@
     box-sizing: border-box;
 }
 
+/*
+ * 不写 line-height: 0（画布下那条缝靠 .stage-canvas 的 display: block 消掉），理由同编辑器
+ * panels.css 的 .stage-stack：扩展往画布父节点里塞的文字层（白猫的 Markdown / BBcode）会继承它，
+ * 行高成 0，文字被自己的 overflow 框切掉一半、多行叠在一起（#815）。
+ */
 .gandi3-player-stage {
     position: relative;
-    line-height: 0;
     touch-action: none;
 }
 

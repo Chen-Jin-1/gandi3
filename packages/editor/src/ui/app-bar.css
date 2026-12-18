@@ -139,6 +139,12 @@
 .layout-bar .layout-caret {
     flex: 0 0 auto;
     opacity: 0.7;
+    transition: transform calc(160ms * var(--g-motion)) ease;
+}
+
+/* 菜单开着时箭头朝上，和「主题」那颗一样（#820）。 */
+.layout-bar .app-action.is-on .layout-caret {
+    transform: rotate(180deg);
 }
 
 /*

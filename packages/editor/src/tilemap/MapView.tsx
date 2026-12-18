@@ -10,7 +10,7 @@ import {
     type MapObject, type Terrain, type Tilemap, type TileLayer, type TilemapStore, type Tileset
 } from './api';
 import {polygonOf, tracePolygon} from './shapes';
-import {markColour} from './editor/thumbs';
+import {markColour, tileRect} from './editor/thumbs';
 import {
     Stroke, brushFor, floodCells, lineCells, stampCell, stampFromCells, type Brush
 } from './edit';
@@ -462,6 +462,7 @@ const MapView: React.FC<MapViewProps> = props => {
         // 等距：图不拉伸，比格子高的（立起来的东西）底边对齐
         const ky = iso ? kx : h / (tileset.tileHeight * res);
         const origin = tileset.tiles[index]?.origin;
+        // 画多大按图集里的大小（不算格子之间的留空）
         const dw = rects[(index * 4) + 2] * kx;
         const dh = rects[(index * 4) + 3] * ky;
         const dx = x + ((origin ? origin[0] : 0) * res * kx);
@@ -478,8 +479,9 @@ const MapView: React.FC<MapViewProps> = props => {
         if (flip & 4) {
             c.transform(0, 1, 1, 0, 0, 0);
         }
-        c.drawImage(tileset.image, rects[index * 4], rects[(index * 4) + 1], rects[(index * 4) + 2],
-            rects[(index * 4) + 3], -dw / 2, -dh / 2, dw, dh);
+        // 原图上的那一片连着格子之间的留空（tileRect 算好了），画的大小不算留空
+        const [sx, sy, sw, sh] = tileRect(tileset, index);
+        c.drawImage(tileset.image, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
         c.restore();
     };
 

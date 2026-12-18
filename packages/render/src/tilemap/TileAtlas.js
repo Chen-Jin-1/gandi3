@@ -170,6 +170,9 @@ class TileAtlas {
         const spacing = Math.max(0, Math.round((source.spacing || 0) * res));
 
         this.resolution = res;
+        this.tilePixelWidth = tw;
+        this.tilePixelHeight = th;
+        this.spacingPixels = spacing;
         this.tileWidth = source.tileWidth;
         this.tileHeight = source.tileHeight;
         this.smooth = Boolean(source.smooth);
@@ -229,8 +232,10 @@ class TileAtlas {
                 const r = Math.floor((i - 1) / this.columns);
                 const sw = Math.max(1, Math.min(info.span[0], this.columns - c));
                 const sh = Math.max(1, Math.min(info.span[1], this.rows - r));
-                rects[(i * 4) + 2] = (sw * tw) + ((sw - 1) * spacing);
-                rects[(i * 4) + 3] = (sh * th) + ((sh - 1) * spacing);
+                // 大小不算格子之间的留空：拼图集时跳过那几条缝（_srcOffset），不然留空的那几像素会
+                // 被当成图的一部分，画到地图上整块中间多出十字缝
+                rects[(i * 4) + 2] = sw * tw;
+                rects[(i * 4) + 3] = sh * th;
                 spans.push(i);
             }
             if (info.origin) {
@@ -365,9 +370,9 @@ class TileAtlas {
             const dy = where[(i * 2) + 1];
             let opaque = false;
             for (let y = -PAD; y < sh + PAD; y++) {
-                const fromY = Math.min(srcH - 1, sy + Math.max(0, Math.min(sh - 1, y)));
+                const fromY = Math.min(srcH - 1, sy + this._srcOffset(Math.max(0, Math.min(sh - 1, y)), th));
                 for (let x = -PAD; x < sw + PAD; x++) {
-                    const fromX = Math.min(srcW - 1, sx + Math.max(0, Math.min(sw - 1, x)));
+                    const fromX = Math.min(srcW - 1, sx + this._srcOffset(Math.max(0, Math.min(sw - 1, x)), tw));
                     const s = ((fromY * srcW) + fromX) * 4;
                     const d = (((dy + y) * width) + dx + x) * 4;
                     const a = src[s + 3];
@@ -405,6 +410,17 @@ class TileAtlas {
             table[t + 10] = this.standing[i] | (i <= count && this.phased[i] ? PHASE_BIT : 0);
             table[t + 11] = i <= count ? this.frameBase[i] : 0;
         }
+    }
+
+    /**
+     * 一块瓦片里的第 local 个像素在原图上离矩形左（上）边多远：跨格的大瓦片每过一格要跳过格子之间的留空。
+     * @param {number} local 块内的像素坐标（不算留空），不小于 0。
+     * @param {number} cell 一格的像素边长。
+     * @returns {number} 原图上的偏移。
+     * @private
+     */
+    _srcOffset (local, cell) {
+        return this.spacingPixels > 0 ? local + (Math.floor(local / cell) * this.spacingPixels) : local;
     }
 
     /**
@@ -549,13 +565,7 @@ class TileAtlas {
             dst[0] = dst[1] = dst[2] = dst[3] = 0;
             return dst;
         }
-        const tw = Math.round(this.tileWidth * this.resolution);
-        const th = Math.round(this.tileHeight * this.resolution);
-        // 大瓦片画到地图上占的是脚底那一格：按原点对到图上的那一格，不是矩形左上角
-        const x = Math.max(0, Math.min(this.imageWidth - 1,
-            this.rects[index * 4] - this.originX[index] + Math.min(tw - 1, Math.floor(fx * tw))));
-        const y = Math.max(0, Math.min(this.imageHeight - 1,
-            this.rects[(index * 4) + 1] - this.originY[index] + Math.min(th - 1, Math.floor(fy * th))));
+        const [x, y] = this._footPixel(index, fx, fy);
         const s = ((y * this.imageWidth) + x) * 4;
         const a = this.pixels[s + 3];
         dst[0] = (this.pixels[s] * a) / 255;
@@ -575,14 +585,28 @@ class TileAtlas {
     opaqueAt (index, fx, fy) {
         if (!(index >= 1 && index <= Math.max(this.count, this.entries))) return false;
         if (this.blank[index]) return false;
+        const [x, y] = this._footPixel(index, fx, fy);
+        return this.pixels[(((y * this.imageWidth) + x) * 4) + 3] > 0;
+    }
+
+    /**
+     * 地图上一格里的一点（格内 0–1）对应原图上的哪个像素。大瓦片画到地图上占的是脚底那一格：
+     * 按原点对到图上的那一格，不是矩形左上角；中间隔着几格就跳过几条留空。
+     * @param {number} index 表项号。
+     * @param {number} fx 格子内 x，0–1。
+     * @param {number} fy 格子内 y，0–1。
+     * @returns {Array<number>} [x, y]，原图像素，已经夹在图里。
+     * @private
+     */
+    _footPixel (index, fx, fy) {
         const tw = Math.round(this.tileWidth * this.resolution);
         const th = Math.round(this.tileHeight * this.resolution);
-        // 大瓦片画到地图上占的是脚底那一格：按原点对到图上的那一格，不是矩形左上角
-        const x = Math.max(0, Math.min(this.imageWidth - 1,
-            this.rects[index * 4] - this.originX[index] + Math.min(tw - 1, Math.floor(fx * tw))));
-        const y = Math.max(0, Math.min(this.imageHeight - 1,
-            this.rects[(index * 4) + 1] - this.originY[index] + Math.min(th - 1, Math.floor(fy * th))));
-        return this.pixels[(((y * this.imageWidth) + x) * 4) + 3] > 0;
+        const lx = Math.max(0, -this.originX[index] + Math.min(tw - 1, Math.floor(fx * tw)));
+        const ly = Math.max(0, -this.originY[index] + Math.min(th - 1, Math.floor(fy * th)));
+        return [
+            Math.max(0, Math.min(this.imageWidth - 1, this.rects[index * 4] + this._srcOffset(lx, tw))),
+            Math.max(0, Math.min(this.imageHeight - 1, this.rects[(index * 4) + 1] + this._srcOffset(ly, th)))
+        ];
     }
 
     /** 上下文丢了：纹理没了，像素还在，用到时重传。 */

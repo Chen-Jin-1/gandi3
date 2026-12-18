@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {engine, targetById} from '@/vm/engine';
 import {deleteCostume, deleteSound, renameCostume, renameSound} from '@/vm/sprites';
-import {uploadCostume, uploadSound} from '@/vm/upload';
+import {SOUND_ACCEPT, uploadCostume, uploadSound} from '@/vm/upload';
 import ActionMenu from '@/ui/ActionMenu';
 import LibraryPicker from '@/libraries/LibraryPicker';
 import RecordModal from '@/sound/RecordModal';
@@ -48,7 +48,7 @@ const MIME = 'application/x-gandi-asset';
 
 const ACCEPT = {
     costume: 'image/svg+xml,image/png,image/jpeg,image/bmp,image/gif',
-    sound: 'audio/mpeg,audio/mp3,audio/wav,audio/x-wav'
+    sound: SOUND_ACCEPT
 };
 
 interface Payload {

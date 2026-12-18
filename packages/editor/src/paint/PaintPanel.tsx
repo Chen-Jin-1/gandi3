@@ -355,7 +355,23 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
          */
     }, [shell, imageSource?.id, Boolean(gif), targetId]);
 
-    const dockOff = !propsPinned && (!hasSelection || dockDismissed);
+    /*
+     * 窄档（xs，小窗、浮窗）：画布和造型条优先（#788）。
+     *
+     * 没固定属性栏时，左右两栏都变成盖在画布上的抽屉：选中图形不再自动弹出属性栏，点把手才开，
+     * 一次只开一边，开着的那边也不挤顶部工具条和造型条（见 paint.css 自适应那一段）。开合只在
+     * 这一刻有效、不写进偏好 —— 宽窗口里钉住的图层在小窗里也是收着的，回到宽窗口照旧。
+     * 固定了属性栏的窄档是另一套（is-inspector-pinned），用户自己选的，不动它。
+     */
+    const narrow = size === 'xs';
+    const [narrowOpen, setNarrowOpen] = useState<'layers' | 'dock' | null>(null);
+    useEffect(() => {
+        if (!narrow) setNarrowOpen(null);
+    }, [narrow]);
+    const narrowDrawers = narrow && !propsPinned;
+    const dockOff = narrowDrawers
+        ? narrowOpen !== 'dock'
+        : !propsPinned && (!hasSelection || dockDismissed);
     const pinTitle = propsPinned ? t('取消固定属性栏') : t('固定属性栏');
     const {hoverExpand} = useSettings();
 
@@ -701,6 +717,7 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
         <div
             className={`paint-panel is-w-${size}${dockOff ? ' is-dock-off' : ''}` +
                 (propsPinned ? ' is-inspector-pinned' : '') +
+                (narrowDrawers ? ' is-narrow' : '') +
                 (panelHeight < 280 ? ' is-short' : '')}
             ref={setShell}
             style={size === 'lg' ? {
@@ -751,7 +768,11 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
                         followMedia={followMedia}
                         targetId={targetId}
                         index={shown}
-                        compactTools={size === 'xs' && propsPinned}
+                        compactTools={narrow}
+                        narrowLayers={narrowDrawers ? {
+                            open: narrowOpen === 'layers',
+                            onToggle: () => setNarrowOpen(was => (was === 'layers' ? null : 'layers'))
+                        } : undefined}
                         onSelectionChange={onSelectionChange}
                         inspectorPin={
                             <button
@@ -798,12 +819,17 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
                     className={`paint-dock-handle${dockHoverHeld ? ' is-hover-held' : ''}`}
                     /* 关了「靠近自动展开」就别再许诺鼠标移过去会展开 —— 那时候只认这颗按钮。 */
                     title={dockOff
-                        ? t('保持展开属性栏')
+                        ? (narrowDrawers ? t('展开属性栏') : t('保持展开属性栏'))
                         : (hoverExpand ? t('收起属性栏（鼠标移至右侧边缘时展开）') : t('收起属性栏'))}
                     onPointerLeave={() => setDockHoverHeld(false)}
                     onClick={e => {
                         // 收起后等指针离开把手，再恢复把手的悬停展开。
                         setDockHoverHeld(!dockOff && e.currentTarget.matches(':hover'));
+                        if (narrowDrawers) {
+                            // 窄档只开合这一回，不改「固定」偏好；开右边就收左边。
+                            setNarrowOpen(dockOff ? 'dock' : null);
+                            return;
+                        }
                         setDockDismissed(!dockOff && hasSelection);
                         setSidePanel('propsPinned', dockOff);
                     }}

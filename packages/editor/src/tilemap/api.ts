@@ -66,6 +66,8 @@ export interface Terrain {
     outside: 'same' | 'empty';
     /** 也算这种地形的瓦片：旁边的地形不朝它们画边（斜坡接地面）。 */
     joins: number[];
+    /** 另一张图上也算这种地形的：别的地形的 id，或者别的瓦片集的 id（那一整套）。 */
+    joinWith: string[];
 }
 
 export interface TerrainTemplate {

@@ -448,18 +448,40 @@ const StagePanel: React.FC = () => {
         const exitingFullscreen = wasFullscreen.current && !fullscreen;
         wasFullscreen.current = fullscreen;
         let skipExitFit = exitingFullscreen;
+        /*
+         * 界面大小也算进去（#782）：换界面大小时绿旗那排按钮的高度跟着变，面板却还是原来那么高 ——
+         * 调小时多出一截，调大时画面按高度缩、两侧露出黑边，而防抖那条路只收不放，调回来也补不上。
+         * 和换布局一样当场按舞台比例又收又放。看的是那排按钮实际多高，不是设置值：「自动」档下窗口
+         * 一变（F11、开关开发者工具）系数也会变，按钮跟着变高变矮，结果一样（#764 退出全屏后的空隙
+         * 多半就是这么来的）。
+         */
+        const snapNow = (): string => {
+            const bar = panel.current?.querySelector<HTMLElement>('.stage-toolbar')?.offsetHeight ?? 0;
+            return `${dockNow.current.layoutEpoch}|${bar}|${engine.stageWidth}x${engine.stageHeight}`;
+        };
+        /*
+         * 防抖那条路的签名。带上这一列的总高（#764）：窗口变高而宽度不变时（退出浏览器全屏、关掉
+         * 开发者工具），舞台这一格按比例跟着长高，下面空出一截，只看宽度的话防抖永远不再收。用户
+         * 自己拖分隔条不改总高，拖高的那一截照旧不替他收回去。
+         */
+        const sigNow = (width: number): string => {
+            const column = el.closest<HTMLElement>('.dock-group')?.parentElement?.parentElement;
+            return `${Math.round(width / 4)}|${Math.round((column?.clientHeight ?? 0) / 4)}|` +
+                `${engine.stageWidth}x${engine.stageHeight}`;
+        };
         const fitHeight = (width: number): void => {
             if (fullscreen) {
                 return;
             }
             if (skipExitFit) {
                 skipExitFit = false;
-                fitSig.current = `${Math.round(width / 4)}|${engine.stageWidth}x${engine.stageHeight}`;
-                fitSnap = `${dockNow.current.layoutEpoch}|${engine.stageWidth}x${engine.stageHeight}`;
+                // fitSig 不在这里改成「已对齐」：全屏期间窗口变过（全屏时按了 F11 之类），退回来的签名就和
+                // 进全屏前不一样，下面的防抖照常收掉多出来的那截（#764 12-14 的空隙）；没变就什么也不做。
+                fitSnap = snapNow();
                 floatFitted = true;
                 return;
             }
-            const snap = `${dockNow.current.layoutEpoch}|${engine.stageWidth}x${engine.stageHeight}`;
+            const snap = snapNow();
             const was = fitSnap;
             fitSnap = snap;
             if (el.closest('.dock-float')) {
@@ -474,7 +496,7 @@ const StagePanel: React.FC = () => {
                 fitTimer.current = window.setTimeout(fitFloat, 300);
                 return;
             }
-            const sig = `${Math.round(width / 4)}|${engine.stageWidth}x${engine.stageHeight}`;
+            const sig = sigNow(width);
             // 刚打开编辑器不算换布局：存档里的高度可能是用户自己拖的，只走下面的防抖
             if (was !== null && was !== snap) {
                 window.clearTimeout(fitTimer.current);
@@ -485,10 +507,14 @@ const StagePanel: React.FC = () => {
             if (fitSig.current === sig) {
                 return;
             }
+            // 这一列总高变了（窗口变高 / 变矮）：分栏按比例缩放过，不是用户拖的，又收又放；
+            // 只有宽度变了还是只收不放。
+            const columnOf = (s: string): string => s.split('|')[1] ?? '';
+            const both = fitSig.current !== '' && columnOf(fitSig.current) !== columnOf(sig);
             window.clearTimeout(fitTimer.current);
             fitTimer.current = window.setTimeout(() => {
                 fitSig.current = sig;
-                alignDocked(width, false);
+                alignDocked(width, both);
             }, 300);
         };
         let observing = false;

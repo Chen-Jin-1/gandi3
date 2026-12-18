@@ -582,6 +582,12 @@ const Layers: React.FC<{editor: Editor}> = ({editor}) => {
         // 这几项直接改这一层，不经过选中；协作里别人正拿着它时点不动。
         const held = heldByOthers(editor.doc, id);
         return [
+            // 图层一多，画布上很难双击到压在下面的那张位图（#801）。动图 / 视频不进像素模式（见 useEditor 双击那段）。
+            ...(node.kind === 'raster' && !node.media ? [{
+                label: t('编辑位图'),
+                off: held || Boolean(editor.bitmap) || node.hidden || node.locked,
+                run: () => editor.enterBitmap(id)
+            }] : []),
             {label: t('重命名'), off: held, run: () => setRenamingId(id)},
             {label: node.hidden ? t('显示') : t('隐藏'), off: held, run: () => set({hidden: !node.hidden})},
             {label: node.locked ? t('解锁') : t('锁定'), off: held, run: () => set({locked: !node.locked})}

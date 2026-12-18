@@ -476,20 +476,59 @@ const SOUND_FORMATS: Record<string, string> = {
     'audio/x-pn-wav': 'wav'
 };
 
-/** 声音的格式：浏览器给的类型认得就用它，不认得（有的系统拖进来是空的）再看扩展名；不是就是空串。 */
+/**
+ * 作品里只存 mp3 / wav（原版 Scratch、TurboWarp 也只认这两种）。别的常见音频格式在上传时由浏览器解码、
+ * 转成 wav 再存（#817）：ogg、aac / m4a、flac、opus、webm 音频。
+ */
+const CONVERT_EXTENSIONS = new Set(['ogg', 'oga', 'opus', 'aac', 'm4a', 'flac', 'weba', 'webm']);
+const CONVERT_TYPES = new Set([
+    'audio/ogg', 'audio/opus', 'audio/aac', 'audio/x-aac', 'audio/mp4', 'audio/x-m4a', 'audio/m4a',
+    'audio/flac', 'audio/x-flac', 'audio/webm'
+]);
+
+/** 上传时用的 accept：能直接存的加上要先转成 wav 的。 */
+export const SOUND_ACCEPT = [
+    ...Object.keys(SOUND_FORMATS), ...CONVERT_TYPES, '.mp3', '.wav', ...[...CONVERT_EXTENSIONS].map(ext => `.${ext}`)
+].join(',');
+
+/**
+ * 声音的格式：浏览器给的类型认得就用它，不认得（有的系统拖进来是空的）再看扩展名。
+ * 'convert' 是要先解码转成 wav 的；不是音频就是空串。
+ */
 const soundFormatOf = (file: File): string => {
     if (SOUND_FORMATS[file.type]) {
         return SOUND_FORMATS[file.type];
     }
     const ext = /\.([^.]+)$/.exec(file.name)?.[1]?.toLowerCase() ?? '';
-    return ext === 'mp3' || ext === 'wav' ? ext : '';
+    if (ext === 'mp3' || ext === 'wav') {
+        return ext;
+    }
+    // webm 也可能是视频（视频造型）：类型是 video/webm 的不算
+    if (CONVERT_TYPES.has(file.type) || (CONVERT_EXTENSIONS.has(ext) && !file.type.startsWith('video/'))) {
+        return 'convert';
+    }
+    return '';
 };
 
-/** 能当声音的音频：mp3 / wav。别的音频格式（ogg、flac……）VM 不收，照普通文件存。 */
+/** 能当声音的音频：mp3 / wav 原样存，ogg、aac、flac 这些转成 wav 存。 */
 export const isSoundFile = (file: File): boolean => soundFormatOf(file) !== '';
 
 /** 只知道类型时：是不是能当声音的音频。 */
-export const isSoundType = (type: string): boolean => Boolean(SOUND_FORMATS[type]);
+export const isSoundType = (type: string): boolean => Boolean(SOUND_FORMATS[type]) || CONVERT_TYPES.has(type);
+
+/** 浏览器解码一段音频，转成 16 位 PCM 的 wav。 */
+const toWav = async (bytes: ArrayBuffer, file: File): Promise<Uint8Array> => {
+    const Ctx: typeof OfflineAudioContext = (window as Any).OfflineAudioContext || (window as Any).webkitOfflineAudioContext;
+    let decoded: AudioBuffer;
+    try {
+        // 解码不需要真的播放，一个最小的离线上下文就够
+        decoded = await new Ctx(1, 1, 44100).decodeAudioData(bytes.slice(0));
+    } catch {
+        throw new Error(t('无法解码 {name}，浏览器不支持这种音频格式', {name: file.name}));
+    }
+    const {encodeWav} = await import('@/sound2/io/wav');
+    return encodeWav(decoded);
+};
 
 /** 把一个音频文件读成声音，不交给任何角色。 */
 export const parseSoundFile = async (file: File): Promise<VmSound> => {
@@ -497,9 +536,10 @@ export const parseSoundFile = async (file: File): Promise<VmSound> => {
     if (!format) {
         throw new Error(t('不支持的音频格式：{p}', {p: file.type || file.name}));
     }
-    const buffer = await read(file, 'buffer');
+    const buffer: ArrayBuffer = await read(file, 'buffer');
+    const bytes = format === 'convert' ? await toWav(buffer, file) : new Uint8Array(buffer);
     const vmSound = storeAsset(
-        engine.storage.AssetType.Sound, format, new Uint8Array(buffer)
+        engine.storage.AssetType.Sound, format === 'convert' ? 'wav' : format, bytes
     );
     vmSound.name = baseName(file);
     return vmSound;

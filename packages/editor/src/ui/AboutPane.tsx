@@ -1,6 +1,7 @@
 import React, {Fragment, useState} from 'react';
 import {engine} from '@/vm/engine';
 import {t, tm} from '@/i18n';
+import contributors from './contributors.json';
 
 declare const __BUILD_DATE__: string;
 
@@ -25,6 +26,26 @@ const MAKERS = [
     {name: 'kukemc', href: 'https://github.com/kukemc'},
     {name: 'witcat', href: 'https://github.com/little-starts'}
 ];
+
+/** 交流群：点链接直接加群；群号给手动搜的人。 */
+// 群名是 QQ 上的名字，不翻
+const QQ_GROUP = {number: '760188536', name: '白猫酷可的项目大会', href: 'https://qm.qq.com/q/sEYHlufIJy'}; // @i18n-ignore
+
+/**
+ * GitHub 上的贡献者（只有真人），按提交数排。数据是 scripts/update-contributors.mjs 从 GitHub 拉下来存的，
+ * 不在打开设置时现拉：离线、桌面版、被墙时也看得到名单。头像读 GitHub 的图，读不到就显示首字母。
+ */
+const CONTRIBUTORS: Array<{login: string; contributions: number}> = contributors.people;
+
+const Avatar: React.FC<{login: string}> = ({login}) => {
+    const [failed, setFailed] = useState(false);
+    return failed ? (
+        <span className="about-avatar is-letter" aria-hidden="true">{login.slice(0, 1).toUpperCase()}</span>
+    ) : (
+        <img className="about-avatar" src={`https://github.com/${login}.png?size=96`} alt="" loading="lazy"
+            referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+    );
+};
 
 /** Gandi 3.0 引擎里我们自己做的那几套系统。 */
 const SYSTEMS = [tm('物理引擎'), tm('粒子引擎'), tm('光照引擎'), tm('瓦片地图'), tm('场景')];
@@ -178,6 +199,45 @@ const AboutPane: React.FC = () => {
                 </p>
                 <div className="about-systems">
                     {SYSTEMS.map(name => <span key={name} className="about-system">{t(name)}</span>)}
+                </div>
+            </div>
+
+            <div className="settings-group">{t('贡献者')}</div>
+            <div className="about-contributors">
+                {CONTRIBUTORS.map(person => (
+                    <a key={person.login} className="about-contributor" href={`https://github.com/${person.login}`}
+                        target="_blank" rel="noopener noreferrer"
+                        title={t('{name} · {n} 次提交', {name: person.login, n: person.contributions})}>
+                        <Avatar login={person.login} />
+                        <span className="about-contributor-name">{person.login}</span>
+                    </a>
+                ))}
+                <a className="about-contributor is-all" href="https://github.com/kukemc/gandi3/graphs/contributors"
+                    target="_blank" rel="noopener noreferrer">{t('在 GitHub 上查看')}</a>
+            </div>
+
+            <div className="settings-group">{t('联系我们')}</div>
+            <div className="settings-row">
+                <div className="settings-label">
+                    {t('QQ 交流群')}
+                    <span className="settings-hint">{QQ_GROUP.name}</span>
+                </div>
+                <div className="settings-control">
+                    <span className="settings-text about-qq">{QQ_GROUP.number}</span>
+                    <a className="settings-button about-join" href={QQ_GROUP.href} target="_blank" rel="noopener noreferrer">
+                        {t('加入群聊')}
+                    </a>
+                </div>
+            </div>
+            <div className="settings-row">
+                <div className="settings-label">
+                    {t('反馈问题')}
+                    <span className="settings-hint">{t('遇到问题或有建议，在反馈中心提交，我们会逐条回复')}</span>
+                </div>
+                <div className="settings-control">
+                    <a className="settings-button about-join" href="https://gandi.kuke.ink/feedback/" target="_blank" rel="noopener noreferrer">
+                        {t('反馈中心')}
+                    </a>
                 </div>
             </div>
 

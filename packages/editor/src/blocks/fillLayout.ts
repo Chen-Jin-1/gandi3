@@ -296,6 +296,17 @@ export class Skeleton {
             if (this.boxes.size === 0) {
                 return;
             }
+            /*
+             * 工作区没了（dispose），或者填到一半被停进池子（不在文档里）：收摊。
+             * 每帧重新排自己的这一下攥着工作区，被淘汰的那个就永远放不掉（切一圈角色
+             * 实测留下两个）。填到一半被停放，那一轮填充已经作废（面板的下一次 loadPage
+             * 会换掉 filling 的轮次），剩下的骨架不会再有人来拿掉，留着就是旧的。
+             */
+            const svg = this.ws?.getParentSvg?.();
+            if (!this.ws?.rendered || !svg?.isConnected) {
+                this.clear();
+                return;
+            }
             this.sync();
             this.frame = window.requestAnimationFrame(tick);
         };

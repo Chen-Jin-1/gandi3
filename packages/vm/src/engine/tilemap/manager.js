@@ -561,8 +561,15 @@ class TilemapManager {
             if (i === 0) {
                 drawableID = body;
             } else if (prev && sameBody && prev.drawableID !== body) {
-                // 这一层原来就有自己的 drawable：留着，它在图层序列里的位置不动
+                // 这一层原来就有自己的 drawable：留着。底下挨着的那一层没变就不动它的位置；变了（层被挪过、
+                // 底下那层删了）要重新贴到新的下一层上面，不然图层列表和舞台上的前后对不上：
+                // 复制图层是先加在最上面再挪下来，不重摆的话副本一直盖在所有层上面
                 drawableID = prev.drawableID;
+                const oldIndex = old.entries.indexOf(prev);
+                const oldBelow = oldIndex > 0 ? old.entries[oldIndex - 1].layer : null;
+                if (oldBelow !== map.layers[i - 1] && !this._place(target, layer, drawableID, entries[i - 1].drawableID)) {
+                    pending = true;
+                }
             } else {
                 drawableID = renderer.createDrawable(SPRITE);
                 if (!this._place(target, layer, drawableID, entries[i - 1].drawableID)) pending = true;
@@ -2711,7 +2718,7 @@ class TilemapManager {
     }
 
     updateTerrain (target, tileset, terrain, patch) {
-        for (const key of ['name', 'mode', 'at', 'outside', 'joins', 'tiles']) {
+        for (const key of ['name', 'mode', 'at', 'outside', 'joins', 'joinWith', 'tiles']) {
             if (key in patch) terrain[key] = patch[key];
         }
         Object.assign(terrain, terrainLib.makeTerrain(terrain));
@@ -2784,7 +2791,30 @@ class TilemapManager {
         if (map.revision !== before) this.refreshSprite(target.sprite);
         if (slot < 0) return [];
         const data = layer.data();
-        return terrainLib.terrainEdits((c, r) => data.get(c, r), tileset, terrain, slot, points, on, map, vertices);
+        return terrainLib.terrainEdits((c, r) => data.get(c, r), tileset, terrain, slot, points, on, map, vertices,
+            this._cellOwner(target, map));
+    }
+
+    /**
+     * 地形认「另一张图上的也算同一种」（`terrain.joinWith`）要问：一个格子是哪套瓦片集的、属于哪种地形。
+     * @param {RenderedTarget} target 地图角色。
+     * @param {Tilemap} map 地图。
+     * @returns {?function(number): ?{tilesetId: string, terrainId: ?string}} 没有地形写了 joinWith 时是 null（零开销）。
+     * @private
+     */
+    _cellOwner (target, map) {
+        const store = this.storeOf(target);
+        if (!store) return null;
+        const tilesets = map.tilesets.map(id => (id ? store.getTileset(id) : null));
+        if (!tilesets.some(tileset => tileset && tileset.terrains.some(terrain => terrain.joinWith && terrain.joinWith.length))) {
+            return null;
+        }
+        return cell => {
+            const tileset = tilesets[(cell >>> SLOT_SHIFT) & SLOT_MASK];
+            if (!tileset) return null;
+            const found = terrainLib.tableOf(tileset).byIndex.get(cell & INDEX_MASK);
+            return {tilesetId: tileset.id, terrainId: found ? found.terrain.id : null};
+        };
     }
 
     /**
@@ -2801,13 +2831,14 @@ class TilemapManager {
         const store = this.storeOf(target);
         const data = layer.data();
         const read = (c, r) => data.get(c, r);
+        const owner = this._cellOwner(target, map);
         let edits = [];
         for (let slot = 0; slot < map.tilesets.length; slot++) {
             const tileset = map.tilesets[slot] ? store.getTileset(map.tilesets[slot]) : null;
             if (!tileset) continue;
             for (const terrain of tileset.terrains) {
                 if (terrain.mode === 'corner') continue;
-                edits = edits.concat(terrainLib.terrainEdits(read, tileset, terrain, slot, points, null, map));
+                edits = edits.concat(terrainLib.terrainEdits(read, tileset, terrain, slot, points, null, map, false, owner));
             }
         }
         return edits;

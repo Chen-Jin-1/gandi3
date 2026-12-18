@@ -237,6 +237,8 @@ const TileSheet: React.FC<TileSheetProps> = props => {
         const th = tileset.tileHeight * res;
         const margin = (tileset.margin || 0) * res;
         const spacing = (tileset.spacing || 0) * res;
+        // 先把图一格一格画完，再画标志：大瓦片的标志画在脚底那一格（通常在它下面几行），
+        // 跟着图一起画的话会被后面那几格的图盖掉（#841）
         for (let i = 1; i <= tileset.count; i++) {
             const col = (i - 1) % columns;
             const row = Math.floor((i - 1) / columns);
@@ -244,6 +246,10 @@ const TileSheet: React.FC<TileSheetProps> = props => {
             const sx = margin + (col * (tw + spacing));
             const sy = margin + (row * (th + spacing));
             c.drawImage(tileset.image, sx, sy, tw, th, col * cellW, row * cellH, cellW, cellH);
+        }
+        for (let i = 1; i <= tileset.count; i++) {
+            const col = (i - 1) % columns;
+            const row = Math.floor((i - 1) / columns);
             const flags = tileBits(tileset, i);
             if (highlightFlag >= 0) {
                 if (flags & (1 << highlightFlag)) {
@@ -384,36 +390,42 @@ const TileSheet: React.FC<TileSheetProps> = props => {
             const members = Object.keys(guide.tiles).map(Number).filter(index => index >= 1 && index <= tileset.count);
             const joins = (guide.joins ?? []).filter(index => index >= 1 && index <= tileset.count);
             const lit = new Set([...members, ...joins]);
-            // 不属于这种地形的瓦片压暗
+            // 不属于这种地形的瓦片压暗（大瓦片按整块算：它占的那几格跟着首块）
             c.save();
             c.fillStyle = 'rgba(0,0,0,0.5)';
             for (let i = 1; i <= tileset.count; i++) {
-                if (!lit.has(i)) {
-                    c.fillRect(((i - 1) % columns) * cellW, Math.floor((i - 1) / columns) * cellH, cellW, cellH);
+                const col = (i - 1) % columns;
+                const row = Math.floor((i - 1) / columns);
+                if (!lit.has(tileAtSheetCell(tileset, col, row))) {
+                    c.fillRect(col * cellW, row * cellH, cellW, cellH);
                 }
             }
             c.restore();
             for (const index of members) {
-                const x = ((index - 1) % columns) * cellW;
-                const y = Math.floor((index - 1) / columns) * cellH;
+                // 大瓦片的连接画在它整块上：点的时候也是按整块分九宫（Setup 的 linkAt）
+                const range = rangeOfTile(tileset, index);
+                const x = range.c0 * cellW;
+                const y = range.r0 * cellH;
+                const bw = (range.c1 - range.c0 + 1) * cellW;
+                const bh = (range.r1 - range.r0 + 1) * cellH;
                 if (blank && blank[index] === 1) {
                     // 这一块还没画
                     c.strokeStyle = '#fa594c';
                     c.lineWidth = 1.5;
                     c.setLineDash([4, 3]);
-                    c.strokeRect(x + 2, y + 2, cellW - 4, cellH - 4);
+                    c.strokeRect(x + 2, y + 2, bw - 4, bh - 4);
                     c.setLineDash([]);
                 }
-                drawMask(c, guide.mode, guide.tiles[index], x, y, cellW, cellH);
+                drawMask(c, guide.mode, guide.tiles[index], x, y, bw, bh);
             }
             // 「也算同一种」的瓦片：框一圈虚线
             c.strokeStyle = '#ffd34d';
             c.lineWidth = 1.5;
             for (const index of joins) {
-                const x = ((index - 1) % columns) * cellW;
-                const y = Math.floor((index - 1) / columns) * cellH;
+                const range = rangeOfTile(tileset, index);
                 c.setLineDash([3, 3]);
-                c.strokeRect(x + 1.5, y + 1.5, cellW - 3, cellH - 3);
+                c.strokeRect((range.c0 * cellW) + 1.5, (range.r0 * cellH) + 1.5,
+                    ((range.c1 - range.c0 + 1) * cellW) - 3, ((range.r1 - range.r0 + 1) * cellH) - 3);
                 c.setLineDash([]);
             }
             const ghost = guide.ghost;

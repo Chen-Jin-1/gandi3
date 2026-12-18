@@ -517,6 +517,28 @@
     white-space: nowrap;
 }
 
+/*
+ * 名字放不下时末尾渐隐，不用省略号（#719：省略号占掉两三个字的位置）。只在真的放不下时才渐隐：
+ * 名字这一格本身是个 overflow: hidden 的滚动容器，横向能滚（内容比格子宽）时它的滚动时间线才生效，
+ * 动画把遮罩挂上；放得下时时间线不生效，动画不起作用，名字一个字也不遮。纯样式，不量 DOM。
+ * 不认滚动时间线的浏览器照旧是省略号。
+ */
+@supports (animation-timeline: scroll(self inline)) {
+    .sp2-row .sp2-name {
+        text-overflow: clip;
+        animation: sp2-name-fade linear both;
+        animation-duration: auto;
+        animation-timeline: scroll(self inline);
+    }
+
+    @keyframes sp2-name-fade {
+        from,
+        to {
+            mask-image: linear-gradient(to right, #000 calc(100% - 1.6em), transparent);
+        }
+    }
+}
+
 /* 叶子行的名字暗一档，先看到结构再看到内容。要写在下面 .is-open、.is-dim 之前，让它们盖得住。 */
 .sp2-row.is-asset .sp2-name,
 .sp2-row.is-page .sp2-name,

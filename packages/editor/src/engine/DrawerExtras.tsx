@@ -4,6 +4,7 @@ import {panelsIn} from '@/dock/model';
 import {navIcons, type NavIcon} from '@/ui/navIcons';
 import * as reg from './registry';
 import {openWithPlacement} from './context';
+import {isPluginBarPanel} from '@/ui/barEntries';
 import {t} from '@/i18n';
 
 /**
@@ -24,13 +25,13 @@ export const PanelIcon: React.FC<{icon?: string; title: string}> = ({icon, title
 /**
  * 抽屉里「扩展」那一组：扩展注册的面板，装上就有格子，卸了就没。
  *
- * 不进用户的置顶 / 收起名单 —— 那份名单是写死的内置入口，扩展来来去去，混进去
- * 会留下一堆「上次装过这次没装」的空格子。
+ * 这一组不进用户的置顶 / 收起名单。插件想和内置条目一样被置顶、排序、收起，注册时写
+ * `barEntry: true`（见 ui/barPrefsModel）：那样它由顶栏那三个名单管，这里就不再画它。
  */
 export const ExtensionDrawerItems: React.FC<{onPick: () => void}> = ({onPick}) => {
     reg.useEngine();
     const dock = useDock();
-    const items = reg.listPanelExtras().filter(x => x.bar !== false);
+    const items = reg.listPanelExtras().filter(x => x.bar !== false && !isPluginBarPanel(x));
     if (items.length === 0) {
         return null;
     }

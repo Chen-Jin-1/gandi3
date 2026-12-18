@@ -53,6 +53,9 @@ export class GandiLightingExtension {
 
         const dispose = () => {
             runtime.off('AFTER_EXECUTE', step);
+            // 自己也摘掉：运行时比扩展活得久，留在 RUNTIME_DISPOSED 的表上就把这一份扩展整个攥住了，
+            // 编辑器每开一次作品多一份
+            runtime.off('RUNTIME_DISPOSED', dispose);
             this.lightRig.dispose();
             this.materialRig.dispose();
             this.lighting.dispose();

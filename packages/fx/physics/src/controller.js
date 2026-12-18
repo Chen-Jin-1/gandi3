@@ -1126,6 +1126,17 @@ export class PhysicsController {
         if (persist && !entry.transient) this.changed();
         return true;
     }
+    /**
+     * 这个角色所在的场景是不是正暂停着。世界是全作品一份、按前台场景的时钟走，所以前台换成别的场景
+     * （主场景暂停、转到后台，背包场景显示出来）时世界照样在走：主场景的物体要在这里一个个冻住。
+     * 跨场景角色永远不暂停，和 VM 的 isThreadPaused 同一个判据。
+     */
+    inPausedScene(target) {
+        const paused = this.runtime.scenes?.pausedSceneIds?.();
+        if (!paused) return false;
+        const id = target?.sceneId;
+        return !!id && id !== '*' && paused.has(id);
+    }
     beforeStep(world, dt) {
         this.softTargets.sync(world);
         for (const entry of this.objects.values()) {
@@ -1133,6 +1144,17 @@ export class PhysicsController {
             const {record, target} = entry,
                 c = record.config,
                 b = record.native;
+            // 场景暂停：停用（不受力、不碰撞、速度留着），继续时原样接着走。别的东西（视角换成前台那个场景的）
+            // 这时也碰不到它
+            if (this.inPausedScene(target)) {
+                entry.scenePaused = true;
+                if (b.isActive()) b.setActive(false);
+                continue;
+            }
+            if (entry.scenePaused) {
+                entry.scenePaused = false;
+                if (!entry.hiddenSaved) b.setActive(c.active);
+            }
             if (target.visible === false && c.hiddenMode === 'pause') {
                 if (!entry.hiddenSaved) entry.hiddenSaved = {active: b.isActive(), motion: world.motion(entry.id)};
                 b.setActive(false);
@@ -1226,7 +1248,8 @@ export class PhysicsController {
     }
     writeTargets(world, alpha) {
         for (const entry of this.objects.values())
-            if (entry.world === world && entry.target) this.writeTarget(entry, alpha);
+            // 所在场景暂停着：角色停在原地，插值也不往前推
+            if (entry.world === world && entry.target && !entry.scenePaused) this.writeTarget(entry, alpha);
     }
     /** 积木「施加力」用：这一帧对应多少秒物理时间。 */
     frameSeconds(world) {

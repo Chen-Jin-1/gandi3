@@ -90,7 +90,7 @@ class Mouse {
         if (typeof data.isDown !== 'undefined') {
             // If no button specified, default to left button for compatibility
             const button = typeof data.button === 'undefined' ? 0 : data.button;
-            if (this.runtime.input) this.runtime.input.onMouseButton(button, Boolean(data.isDown));
+            if (this.runtime.input) this.runtime.input.onMouseButton(button, Boolean(data.isDown), data.isTouch === true);
             if (data.isDown) {
                 this._buttons.add(button);
             } else {

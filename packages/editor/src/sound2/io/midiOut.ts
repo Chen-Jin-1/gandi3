@@ -458,6 +458,13 @@ const emitCurvePoint = (
  *              听到的那个混音。
  * @returns 可以直接存成 .mid 的字节。
  */
+/**
+ * 有几条旋律轨分不到自己的通道（#785）：旋律能用的只有 15 个（第 10 通道留给鼓），
+ * 多出来的按 writeMidi 的规则绕回去和前面的轨道共用通道，导出后乐器会变成那一轨的。
+ */
+export const sharedChannelTracks = (score: Score): number =>
+    Math.max(0, score.tracks.filter(track => !isDrumTrack(track)).length - MELODIC_CHANNELS.length);
+
 export const writeMidi = (score: Score): Uint8Array => {
     const tracks = score.tracks;
     const chunks: number[][] = [conductorTrack(score)];

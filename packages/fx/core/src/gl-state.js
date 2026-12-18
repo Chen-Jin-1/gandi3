@@ -1,28 +1,34 @@
 // 混合方式、颜色掩码、清屏色读一次要等 GPU 进程（实测一次 150 微秒，别的状态 2 微秒），每帧读几十次就是好几毫秒。
 // 第一次问的时候读一遍，之后看着写入的方法记下来。上下文丢了状态就没了，下次重新读。
-const shadows=new WeakMap();
+//
+// 记在上下文上（Symbol.for），不在模块里：fx-core 打进了三个包，而且编辑器每打开一次作品就把引擎扩展的脚本重新求值一遍，
+// 每一份模块都会再来包一层。一层包装的闭包攥着上一层，也就攥着上一份模块 —— 整个扩展包的源码和编译产物，
+// 每开一次作品多留十来 MB，混合方式的每次调用也多穿一层。现在一个上下文只包一次，所有副本读同一份记录。
+const SHADOW=Symbol.for('gandi.fx.glShadow.v1');
 export function glShadow(gl){
-    let s=shadows.get(gl);
-    if(s)return s;
-    const get=p=>gl.getParameter(p);
-    s={srcRGB:get(gl.BLEND_SRC_RGB),dstRGB:get(gl.BLEND_DST_RGB),srcAlpha:get(gl.BLEND_SRC_ALPHA),dstAlpha:get(gl.BLEND_DST_ALPHA),
-        eqRGB:get(gl.BLEND_EQUATION_RGB),eqAlpha:get(gl.BLEND_EQUATION_ALPHA),mask:get(gl.COLOR_WRITEMASK),clear:get(gl.COLOR_CLEAR_VALUE)};
-    shadows.set(gl,s);
-    const hook=(name,note)=>{
-        const original=gl[name];
-        if(typeof original!=='function')return;
-        gl[name]=function(...args){note(...args);return original.apply(this,args);};
-    };
-    // 包在实例上只包一次；上下文恢复后 shadows 里没了，再来一次只是多包一层，记的还是同一份最新的
-    const live=()=>shadows.get(gl)||s;
-    hook('blendFunc',(src,dst)=>Object.assign(live(),{srcRGB:src,dstRGB:dst,srcAlpha:src,dstAlpha:dst}));
-    hook('blendFuncSeparate',(srcRGB,dstRGB,srcAlpha,dstAlpha)=>Object.assign(live(),{srcRGB,dstRGB,srcAlpha,dstAlpha}));
-    hook('blendEquation',eq=>Object.assign(live(),{eqRGB:eq,eqAlpha:eq}));
-    hook('blendEquationSeparate',(eqRGB,eqAlpha)=>Object.assign(live(),{eqRGB,eqAlpha}));
-    hook('colorMask',(r,g,b,a)=>{live().mask=[r,g,b,a];});
-    hook('clearColor',(r,g,b,a)=>{live().clear=[r,g,b,a];});
-    gl.canvas?.addEventListener?.('webglcontextlost',()=>shadows.delete(gl),{once:true});
-    return s;
+    let entry=gl[SHADOW];
+    if(!entry){
+        entry={state:null};Object.defineProperty(gl,SHADOW,{value:entry});
+        const hook=(name,note)=>{
+            const original=gl[name];
+            if(typeof original!=='function')return;
+            gl[name]=function(...args){if(entry.state)note(entry.state,...args);return original.apply(this,args);};
+        };
+        hook('blendFunc',(s,src,dst)=>Object.assign(s,{srcRGB:src,dstRGB:dst,srcAlpha:src,dstAlpha:dst}));
+        hook('blendFuncSeparate',(s,srcRGB,dstRGB,srcAlpha,dstAlpha)=>Object.assign(s,{srcRGB,dstRGB,srcAlpha,dstAlpha}));
+        hook('blendEquation',(s,eq)=>Object.assign(s,{eqRGB:eq,eqAlpha:eq}));
+        hook('blendEquationSeparate',(s,eqRGB,eqAlpha)=>Object.assign(s,{eqRGB,eqAlpha}));
+        hook('colorMask',(s,r,g,b,a)=>{s.mask=[r,g,b,a];});
+        hook('clearColor',(s,r,g,b,a)=>{s.clear=[r,g,b,a];});
+        // 上下文丢了状态就没了：下次问时重新读，包装不动
+        gl.canvas?.addEventListener?.('webglcontextlost',()=>{entry.state=null;});
+    }
+    if(!entry.state){
+        const get=p=>gl.getParameter(p);
+        entry.state={srcRGB:get(gl.BLEND_SRC_RGB),dstRGB:get(gl.BLEND_DST_RGB),srcAlpha:get(gl.BLEND_SRC_ALPHA),dstAlpha:get(gl.BLEND_DST_ALPHA),
+            eqRGB:get(gl.BLEND_EQUATION_RGB),eqAlpha:get(gl.BLEND_EQUATION_ALPHA),mask:get(gl.COLOR_WRITEMASK),clear:get(gl.COLOR_CLEAR_VALUE)};
+    }
+    return entry.state;
 }
 
 /*

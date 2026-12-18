@@ -1611,6 +1611,23 @@ html:not([data-hover-expand="off"]):not([data-hover-hold]) .blocks-area.has-tool
     overflow: visible;
 }
 
+/*
+ * 展开也要看得见滑出来（#745）。
+ *
+ * 折着的积木栏靠外层 overflow: hidden + 宽度过渡裁出「滑开」；上面那条悬停时把裁剪放开，
+ * 放开那一帧整块积木列表就全露出来了，宽度还在过渡也看不见 —— 于是只有收起有动画。
+ * 所以悬停时 overflow 等宽度过渡走完再放开（离散属性的过渡，allow-discrete + 延时；
+ * 不认这个的浏览器照旧立刻放开）。只管折着的：展开着悬停宽度不变，没什么可等。拖积木时不等。
+ */
+@media (prefers-reduced-motion: no-preference) {
+    html:not([data-hover-expand="off"]):not([data-hover-hold]) .blocks-area.has-toolbox .blocks-toolbox.is-left.is-folded:not(.is-resizing):hover:not(:has(.blocklyBlockDragActive)) {
+        transition:
+            width calc(240ms * var(--g-motion)) cubic-bezier(0.2, 0.8, 0.2, 1),
+            overflow 0s linear calc(240ms * var(--g-motion));
+        transition-behavior: allow-discrete;
+    }
+}
+
 .blocks-toolbox.is-left:not(.is-folded):hover .toolbox-area.is-embedded,
 html:not([data-hover-expand="off"]):not([data-hover-hold]) .blocks-toolbox.is-left.is-folded:hover .toolbox-area.is-embedded,
 .blocks-toolbox.is-left:not(.is-folded):hover .toolbox-host,

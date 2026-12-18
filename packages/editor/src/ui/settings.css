@@ -27,6 +27,19 @@
 }
 
 /*
+ * 舞台全屏（.stage-panel.is-fullscreen，400）时从那排按钮打开的设置（点帧率角标）要盖在全屏上，
+ * 不然开了也看不见，退出全屏才露出来（#789）。整组抬过 400，彼此的先后不变；拾色器 420 仍在最上。
+ */
+:root[data-stage-full] .settings-backdrop {
+    z-index: 405;
+}
+
+:root[data-stage-full] .settings-select-menu,
+:root[data-stage-full] .preinstall-backdrop {
+    z-index: 410;
+}
+
+/*
  * 面板本体。
  *
  * 圆角比编辑器里别的面板大一圈（16 对 8）：它是浮在所有东西之上的一块，边角软一点
@@ -334,10 +347,24 @@
     content: '';
 }
 
-.settings-label {
+.settings-label,
+.settings .settings-row-label {
     flex: 1 1 auto;
     min-width: 0;
     font-size: 13.5px;
+}
+
+/*
+ * 「快捷键」「插件」和插件自己的设置页用的是 settings-row-label / -hint（plugins/entries.css 只给了
+ * 布局，没写字号），字号一直是继承来的 16px，界面调小时不跟着缩（#820）。和 settings-label 同一套字号。
+ */
+.settings .settings-row-hint {
+    display: block;
+    margin-top: 3px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    opacity: 1;
+    color: var(--g-text-dim);
 }
 
 .settings-hint {
@@ -492,6 +519,9 @@
 
 .settings-select-caret {
     flex: 0 0 auto;
+    /* svg 上写死的 width/height 不经过界面缩放，CSS 盖掉它，箭头跟着字一起缩（#820）。 */
+    width: 12px;
+    height: 12px;
     color: var(--g-text-dim);
     transition: transform calc(160ms * var(--g-motion)) ease;
 }
@@ -761,6 +791,74 @@
     background: color-mix(in srgb, var(--g-page) 72%, transparent);
     border: 1px solid color-mix(in srgb, var(--g-line) 60%, transparent);
     border-radius: 100px;
+}
+
+/* 贡献者：头像墙，和 README 里那排一样 */
+.about-contributors {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 14px;
+    background: color-mix(in srgb, var(--g-page) 42%, transparent);
+    border-radius: calc(12px * var(--g-radius));
+}
+
+.about-contributor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: center;
+    width: 76px;
+    padding: 8px 4px;
+    color: var(--g-text);
+    text-decoration: none;
+    border-radius: calc(8px * var(--g-radius));
+    transition: background calc(140ms * var(--g-motion)) ease;
+}
+
+.about-contributor:hover {
+    background: color-mix(in srgb, var(--g-page) 72%, transparent);
+}
+
+.about-avatar {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--g-text-dim);
+    object-fit: cover;
+    background: color-mix(in srgb, var(--g-page) 80%, transparent);
+    border: 1px solid color-mix(in srgb, var(--g-line) 60%, transparent);
+    border-radius: 50%;
+}
+
+.about-contributor-name {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 11.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.about-contributor.is-all {
+    justify-content: center;
+    width: auto;
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--g-accent);
+}
+
+.about-qq {
+    font-variant-numeric: tabular-nums;
+    user-select: all;
+}
+
+.about-join {
+    margin-left: 10px;
+    text-decoration: none;
 }
 
 /* 「运行环境」这一行：左边是分组标题，右边一枚「复制」 */

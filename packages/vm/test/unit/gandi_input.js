@@ -638,6 +638,20 @@ test('触屏：按钮和摇杆报值；手指一碰切到触屏；设置页开�
     tick();
     t.ok(input.isDevice('touch'));
     t.same(devices, ['key', 'touch']);
+    // #792：手指点舞台模拟出的鼠标按下，照样算左键，但不切回键鼠（触屏控件不能因此收起来）
+    const mouse = {x: 10, y: 10, canvasWidth: 480, canvasHeight: 360, button: 0};
+    vm.postIOData('mouse', {...mouse, isDown: true, isTouch: true});
+    tick();
+    t.ok(input.isDevice('touch'), '手指点舞台：设备还是触屏');
+    vm.postIOData('mouse', {...mouse, isDown: false, isTouch: true});
+    tick();
+    vm.postIOData('mouse', {...mouse, isDown: true});
+    tick();
+    t.ok(input.isDevice('key'), '真的鼠标点：切到键鼠');
+    vm.postIOData('mouse', {...mouse, isDown: false});
+    input.noteTouch();
+    tick();
+    t.same(devices, ['key', 'touch', 'key', 'touch']);
 
     input.setSuspended(true);
     tick();

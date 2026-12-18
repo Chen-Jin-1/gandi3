@@ -152,7 +152,93 @@ const viewBoxElement = () => {
  */
 const parseSkinSvg = svgData => {
     const editorTag = loadEditorSvg(svgData);
-    return {svgTag: editorTag || loadSvgString(svgData), editor: editorTag !== null};
+    if (editorTag) return {svgTag: editorTag, editor: true};
+    const svgTag = loadSvgString(spaceArcFlags(svgData));
+    fixArcRotations(svgTag);
+    return {svgTag, editor: false};
+};
+
+/** transformStrokeWidths 写出来的一段圆弧：`A rx ry 旋转 大弧 方向 x y`。 */
+const NAN_ARC_ROTATION = /A ([^ ]+) ([^ ]+) NaN /g;
+
+/**
+ * 圆弧的旋转角写回 0。
+ *
+ * transformStrokeWidths 把变换烘进圆弧时，正圆（rx = ry）的旋转角算出来是 0/0（`_calculateTransformedEllipse`），
+ * 写成 NaN，浏览器从那一段起整条路径都不画（#741 联合国徽标的地球那几圈）。正圆转多少都一样，0 就是对的；
+ * 别的圆弧算不出 NaN，不受影响。
+ * @param {SVGSVGElement} svgTag - 规整过的 SVG。
+ */
+const fixArcRotations = svgTag => {
+    for (const path of Array.from(svgTag.getElementsByTagName('path'))) {
+        const d = path.getAttribute('d');
+        if (d && d.indexOf('NaN') >= 0) path.setAttribute('d', d.replace(NAN_ARC_ROTATION, 'A $1 $2 0 '));
+    }
+};
+
+/** 路径里的一个数：SVG 的写法（`.5`、`1e-3`、`-.2` 都算）。 */
+const PATH_NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+/** 带圆弧命令的 `d` 属性。 */
+const ARC_PATH_ATTRIBUTE = /(\sd\s*=\s*)(["'])([^"']*[aA][^"']*)\2/g;
+
+/**
+ * 圆弧命令里紧挨着写的两个标志位拆开：`a28.5 28.5 0 006.96-10.3` → `… 0 0 0 6.96 -10.3`。
+ *
+ * SVG 允许 large-arc-flag、sweep-flag 和后面的坐标不加分隔（压缩工具常这么写，联合国徽标就是，#741），
+ * 浏览器认。但 loadSvgString 的 transformStrokeWidths 把变换烘进路径时按「一串数字」切，`006.96`
+ * 读成一个数，整条路径错位、控制台报 Expected arc flag，舞台上图形被扯成碎片。这里先把带圆弧的路径
+ * 按规范重新断一遍。读不懂的路径原样留着。
+ * @param {string} d - 路径数据。
+ * @returns {string} 拆开后的路径数据。
+ */
+const spacePathArcFlags = d => {
+    let out = '';
+    let command = '';
+    let arg = 0;
+    let at = 0;
+    // 真有挤在一起的标志位才改写：别的路径一个字节都不动。
+    let glued = false;
+    while (at < d.length) {
+        const ch = d[at];
+        if (ch === ' ' || ch === ',' || ch === '\t' || ch === '\n' || ch === '\r') {
+            at++;
+            continue;
+        }
+        if (/[a-df-zA-DF-Z]/.test(ch)) {
+            out += out ? ` ${ch}` : ch;
+            command = ch;
+            arg = 0;
+            at++;
+            continue;
+        }
+        if ((command === 'a' || command === 'A') && (arg % 7 === 3 || arg % 7 === 4)) {
+            if (ch !== '0' && ch !== '1') return d;
+            out += ` ${ch}`;
+            arg++;
+            at++;
+            if (at < d.length && /[\d.+-]/.test(d[at])) glued = true;
+            continue;
+        }
+        PATH_NUMBER.lastIndex = at;
+        const number = PATH_NUMBER.exec(d);
+        if (!number) return d;
+        out += ` ${number[0]}`;
+        arg++;
+        at += number[0].length;
+    }
+    return glued ? out : d;
+};
+
+/**
+ * @param {string} svgData - SVG 源文本。
+ * @returns {string} 带圆弧的路径都拆开了标志位的源文本；没有圆弧时原样返回。
+ */
+const spaceArcFlags = svgData => {
+    if (typeof svgData !== 'string' || !/[aA][\s,]*[\d.]/.test(svgData)) return svgData;
+    return svgData.replace(ARC_PATH_ATTRIBUTE, (whole, head, quote, d) => {
+        const spaced = spacePathArcFlags(d);
+        return spaced === d ? whole : `${head}${quote}${spaced}${quote}`;
+    });
 };
 
 /**
@@ -1949,6 +2035,24 @@ class SVGSkin extends Skin {
             // If there is another load already in progress, replace the old onload to effectively cancel the old load
             this._svgImage.onload = () => arrived(null);
         }
+        /*
+         * 浏览器解不出这张图（SVG 引了解不了的东西、内容本身坏了）：没有 onload，picturePending 原来就一直为真，
+         * 换上它的角色一直穿着原来那张（#833）。和上面「源文本解析不了」一样画成空的。只认这一次装载的失败。
+         */
+        const image = this._svgImage;
+        const pending = this._pending;
+        image.onerror = () => {
+            // 装载期间又换了图（setSVG 换了 _pending）：这次失败是旧图的，不管
+            if (this._svgImage !== image || this._pending !== pending || this._svgImageLoaded) return;
+            image.onerror = null;
+            idleDone(this);
+            this._releaseImageSource();
+            this._dropSliceLoad();
+            this._pending = null;
+            this._flushPictureWaiters();
+            super.setEmptyImageData();
+            this.emit(Skin.Events.WasAltered);
+        };
 
         /*
          * A blob rather than a data URI.

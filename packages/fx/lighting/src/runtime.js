@@ -1462,6 +1462,15 @@ export class LightingRuntime {
         this.runtime.off('PROJECT_LOADED', this._loaded);
         this.runtime.off('SCENE_SWITCHED', this._switched);
         this._clearAll();
+        /*
+         * 按角色记的几张表也清掉。这个对象本身还被 globalThis.__gandiLighting 和运行时的事件表攥着，
+         * 表里的旧角色就跟着整份旧作品（造型、素材字节）一起放不掉 —— 每换一次作品多留一份。
+         */
+        this.rigLights.clear();
+        this.materials.clear();
+        this._occluderCache.clear();
+        this._occluderList = [];
+        this.lastLights = [];
         const p = this.pipeline;
         if (p) {
             p.setLights([]);

@@ -790,11 +790,16 @@ export const WaveView: React.FC<WaveViewProps> = ({
             if (!pt) {
                 return;
             }
+            /*
+             * 横向夹在左右两个邻居之间，拖不过去（#799）。存进文档时会按 t 重排（setEnvelope），
+             * 越过邻居的话索引就换成了邻居，下一帧拖的是它，两个点缠在一起。
+             */
+            const lo = points[d.index - 1]?.t ?? 0;
+            const hi = points[d.index + 1]?.t ?? 1;
             points[d.index] = {
-                t: clamp(frameOf(x, width) / Math.max(1, peaks.length), 0, 1),
+                t: clamp(frameOf(x, width) / Math.max(1, peaks.length), lo, hi),
                 v: gainAtY(y - RULER_H, waveH)
             };
-            // 拖动中不排序：排序会换掉索引，手上的点会突然跳给别人。
             onEnvelope?.({points});
             return;
         }

@@ -214,6 +214,59 @@ const MIRRORED = new Set([
 ]);
 
 /**
+ * 积木上的注释，按事件照着源头那条注释现在的样子在对端摆一遍（#778）。
+ *
+ * 积木注释的事件经 toJson / fromJson 走不通：comment_create 只带 xml，回放时 text / xy / minimized
+ * 都是空的（run 里读 this.xy.x 直接抛）；comment_change 写的是 newContents、读的却是 newValue，文字永远
+ * 带不过去。于是对端要么没有这条注释，要么一直是旧字，两个窗口里看见的不是同一条，一编辑就叠在一起、
+ * 输入像落到了另一份上。工作区上的独立注释没这个问题（带完整 xml），还走原来那条路。
+ * @returns 处理了就是 true（不用再走 fromJson）。
+ */
+const mirrorBlockComment = (Blockly: Any, ws: Any, other: Any, event: Any): boolean => {
+    if (!event.blockId || !String(event.type).startsWith('comment_')) {
+        return false;
+    }
+    const block = other.getBlockById?.(event.blockId);
+    if (!block) {
+        return true;
+    }
+    const source = ws.getBlockById?.(event.blockId)?.comment ?? null;
+    Blockly.Events.disable();
+    try {
+        if (event.type === 'comment_delete' || !source) {
+            if (block.comment) block.setCommentText(null);
+            return true;
+        }
+        const text = source.getText?.() ?? '';
+        const size = source.getHeightWidth?.() ?? null;
+        const xy = source.getXY?.() ?? null;
+        const minimized = !!source.isMinimized?.();
+        const mine = block.comment;
+        if (!mine || (event.type === 'comment_create' && mine.id !== source.id)) {
+            // 对端那条和源头不是同一条（id 不同）：换成源头那条，不然之后的改动按 id 对不上
+            if (mine) block.setCommentText(null);
+            // 位置用源头那条：两个窗口是同一页，坐标系一样
+            block.setCommentText(text, source.id, xy?.x, xy?.y, minimized);
+        } else {
+            if (mine.getText?.() !== text) mine.setText(text);
+            if (!!mine.isMinimized?.() !== minimized) mine.setMinimized?.(minimized);
+            if (xy && event.type === 'comment_move') mine.moveTo?.(xy.x, xy.y);
+        }
+        const now = block.comment;
+        if (now && size && now.setSize) {
+            const had = now.getHeightWidth?.();
+            if (!had || had.width !== size.width || had.height !== size.height) now.setSize(size.width, size.height);
+        }
+        // 气泡开没开是各窗口自己的事（setVisible 不发改动），不跟。
+    } catch (err) {
+        console.warn('[mirror] 同步注释失败', event.type, err);
+    } finally {
+        Blockly.Events.enable();
+    }
+    return true;
+};
+
+/**
  * Replay one workspace's edit in every other panel showing the same file.
  */
 export const mirrorEvent = (ws: Any, event: Any): void => {
@@ -230,6 +283,9 @@ export const mirrorEvent = (ws: Any, event: Any): void => {
     }
     const json = event.toJson();
     for (const other of others) {
+        if (mirrorBlockComment(Blockly, ws, other, event)) {
+            continue;
+        }
         /*
          * Heal a peer that is missing the block this edit is about.
          *
@@ -428,6 +484,17 @@ const follow = (ws: Any, block: Any): void => {
         const twin = pv.on.getBlockById?.(pv.blockId);
         const root = twin?.getSvgRoot?.();
         if (!twin || !root) {
+            continue;
+        }
+        /*
+         * 还接在原来的父积木上：先不跟（#778）。
+         *
+         * 拖动开头那次「断开」是事件，Blockly 隔一个计时器才发，镜像要过几帧才在对端照做。这几帧里对端那份
+         * 还挂在父积木下面，moveBy 却把整页坐标写成了它相对父积木的位移，连接点也跟着挪；等断开真落下来，
+         * tighten_ 按挪过的连接点把下面每一块都拽偏 —— 浮窗里那串拆成一块一块、被窗口裁掉。断开落下之后再跟。
+         */
+        if (twin.getParent?.()) {
+            root.style.opacity = OPACITY;
             continue;
         }
         const cur = twin.getRelativeToSurfaceXY?.(true);

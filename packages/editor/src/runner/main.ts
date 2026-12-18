@@ -10,6 +10,8 @@
  * - 只听父窗口（同源）发来的固定指令，见 protocol.ts。
  */
 import '../uuidShim';
+// 站点配置（扩展服务、素材站）要在读它的模块求值之前就位，见 siteConfig.ts
+import './siteConfig';
 import {Buffer} from 'buffer';
 
 (globalThis as unknown as {Buffer: typeof Buffer}).Buffer ??= Buffer;
@@ -23,6 +25,8 @@ import {GANDI_ASSET_HOST, gandiAssetUrl, md5ext, scratchAssetUrl} from '@/vm/ass
 import {useNativeFetch} from '@/vm/fetchTool';
 import {installGandiAssetTypes} from '@/vm/gandiAssets';
 import {installCompileProfiles} from '@/vm/compileProfiles';
+import {installQuestionCarrier} from '@/vm/question';
+import {installOwnEngineBundles} from '@/vm/engineBundles';
 import {loadExtensionServices} from '@/extensions/services';
 import {makeCcwAPI} from '@/vm/ccwApi';
 import {evaluateAssertion, readState, runProject, readLogs, installRunnerDiagnostics,
@@ -39,6 +43,14 @@ const vm: Any = new VM();
 if (import.meta.env.DEV) (window as Any).__runnerVm = vm;
 installRunnerDiagnostics(vm, window);
 vm.setCompilerOptions({enabled: true, warpTimer: true});
+/*
+ * 扩展装载时要的东西和编辑器那台 VM 一样，要在装任何扩展之前挂好：
+ * - QUESTION 监听器：高级数据结构（moreDataTypes）这类社区扩展在构造函数里从最后一个 QUESTION 监听器上偷 VM，
+ *   这台 VM 没有它，构造当场抛「e is not a function」，扩展装不上，脚本编译报 IR: Unknown input（#831）。
+ * - 引擎三件套装这份编辑器自己带的包，不照作品里记的别处地址（和编辑器同一条规则，见 vm/engineBundles）。
+ */
+installQuestionCarrier(vm);
+installOwnEngineBundles(vm);
 installCompileProfiles(vm);
 const storage: Any = new ScratchStorage();
 useNativeFetch(storage);

@@ -2,6 +2,25 @@ import {resolveCostume} from '@gandi-engine/fx-core/src/costume-sources.js';
 import {getImageResources} from '@gandi-engine/fx-core/src/image-resources.js';
 import {alphaContours} from './geometry.js';
 
+/** 等皮肤的图装好、轮廓像素能读（最多 10 秒）。 */
+const skinReady = skin =>
+    new Promise(resolve => {
+        let timer = null;
+        const done = () => {
+            clearTimeout(timer);
+            skin.off?.('WasAltered', check);
+            resolve();
+        };
+        const check = () => {
+            skin.updateSilhouette?.();
+            if (skin._silhouette?._colorData) done();
+        };
+        if (typeof skin.on !== 'function') return resolve();
+        skin.on('WasAltered', check);
+        timer = setTimeout(done, 10000);
+        check();
+    });
+
 export class ShapeCache {
     constructor(runtime) {
         this.runtime = runtime;
@@ -64,6 +83,10 @@ export class ShapeCache {
                 // Read the selected ordinary costume, never the sprite's live
                 // video skin. No GPU upload or readback is needed when ready.
                 skin?.updateSilhouette?.();
+                // 打包运行时里造型没有 asset（装完就丢了字节），只能从皮肤取：矢量皮肤的图还在异步装，
+                // 等它装好（WasAltered）再取一次
+                if (!costume.asset && skin && !skin._silhouette?._colorData) await skinReady(skin);
+                if (this.disposed) throw Error('碰撞轮廓请求已取消');
                 const silhouette = skin?._silhouette;
                 if (silhouette?._colorData && silhouette._width > 0)
                     pixels = {data: silhouette._colorData, width: silhouette._width, height: silhouette._height};

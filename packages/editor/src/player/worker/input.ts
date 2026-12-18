@@ -23,7 +23,7 @@ export const stageInput = (vm: PlayerHandle['vm'], canvas: OffscreenCanvas) => {
         sticks.clear();
         buttons.clear();
     };
-    const pointer = ({x, y, action, button}: Pointer): void => {
+    const pointer = ({x, y, action, button, touch}: Pointer): void => {
         if (!inRange(x, -8, 9) || !inRange(y, -8, 9) || !Number.isInteger(button) ||
             !inRange(button, 0, 4) || !['move', 'up', 'down', 'cancel'].includes(action)) return;
         const {clientWidth, clientHeight} = canvas as OffscreenCanvas & {clientWidth: number; clientHeight: number};
@@ -60,7 +60,7 @@ export const stageInput = (vm: PlayerHandle['vm'], canvas: OffscreenCanvas) => {
             buttons.delete(button);
             if (button === 0) cancelDrag();
         }
-        vm.postIOData('mouse', {...point, button, isDown, wasDragged});
+        vm.postIOData('mouse', {...point, button, isDown, wasDragged, ...(touch === true ? {isTouch: true} : {})});
     };
     return (msg: Command): void => {
         switch (msg.type) {

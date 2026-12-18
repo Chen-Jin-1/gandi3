@@ -89,11 +89,23 @@ export const installMiddleWorkspacePan = (options: Options): (() => void) => {
     const aux = (event: MouseEvent): void => {
         if (event.button === 1 && options.resolve(event.target)) consume(event);
     };
+    // 拖着中键时滚滚轮（#824）：积木库照常滚 / 缩放，但平移是「起点 + 指针位移」算的，下一次
+    // mousemove 会把滚轮滚的那一截拉回去，画面抽一下。滚完（冒泡到 document 时积木库已经滚完）
+    // 就把起点换成现在的位置，滚轮和拖动叠加。缩放会改内容范围，量度也重取。
+    const wheel = (): void => {
+        const g = gesture;
+        if (!g?.panning || !alive()) return;
+        const ws = g.surface.ws;
+        g.metrics = ws.getMetrics?.() ?? g.metrics;
+        g.scrollX = (ws.scrollX ?? 0) - (g.x - g.down.clientX);
+        g.scrollY = (ws.scrollY ?? 0) - (g.y - g.down.clientY);
+    };
     const visibility = (): void => { if (doc.hidden) clear(); };
     doc.addEventListener('mousedown', down, true);
     doc.addEventListener('mousemove', motion, true);
     doc.addEventListener('mouseup', up, true);
     doc.addEventListener('auxclick', aux, true);
+    doc.addEventListener('wheel', wheel, {passive: true});
     doc.addEventListener('visibilitychange', visibility);
     win.addEventListener('blur', clear);
     return () => {
@@ -102,6 +114,7 @@ export const installMiddleWorkspacePan = (options: Options): (() => void) => {
         doc.removeEventListener('mousemove', motion, true);
         doc.removeEventListener('mouseup', up, true);
         doc.removeEventListener('auxclick', aux, true);
+        doc.removeEventListener('wheel', wheel);
         doc.removeEventListener('visibilitychange', visibility);
         win.removeEventListener('blur', clear);
     };

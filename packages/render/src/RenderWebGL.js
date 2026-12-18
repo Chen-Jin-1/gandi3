@@ -4126,6 +4126,15 @@ class RenderWebGL extends EventEmitter {
         // TODO: https://github.com/LLK/scratch-vm/issues/2288
         if (!drawable) return;
         const skin = this._allSkins[skinId];
+        /*
+         * 还在等的就是这一张（脚本每帧都「换成」同一个造型）：接着等，期限不往后推。原来每次都删了重记，
+         * 期限跟着每帧往后挪两秒，图要是一直不到，角色就一直穿着原来那张（#833：克隆体显示成别的造型）。
+         */
+        const held = this._skinHolds.get(drawable);
+        if (held && held.skin === skin) {
+            skin.hurryPicture();
+            return;
+        }
         this._skinHolds.delete(drawable);
         /*
          * 矢量造型第一次被穿上时还没栅格化（为了打开作品快，SVG 等到有人要画才交给浏览器，见

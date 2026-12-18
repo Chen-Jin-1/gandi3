@@ -2541,6 +2541,59 @@
     opacity: 0.4;
     cursor: default;
 }
+
+/* 扩大画布：九宫格方向 + 扩完多大。格子跟上面的档位一个配色，选中的是抬起的中性块。 */
+.p2-canvascfg-expand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 6px 0 2px;
+}
+
+.p2-canvascfg-anchor {
+    display: grid;
+    grid-template-columns: repeat(3, 24px);
+    grid-auto-rows: 24px;
+    gap: 3px;
+}
+
+.p2-canvascfg-anchor button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    color: var(--g-text-dim);
+    background: var(--p2-well, color-mix(in srgb, var(--g-text) 7%, transparent));
+    border: 0;
+    border-radius: var(--p2-bar-r, calc(6px * var(--g-radius)));
+    cursor: pointer;
+    transition: background calc(120ms * var(--g-motion)) ease, color calc(120ms * var(--g-motion)) ease;
+}
+
+.p2-canvascfg-anchor button svg {
+    width: 13px;
+    height: 13px;
+}
+
+.p2-canvascfg-anchor button:hover {
+    color: var(--g-text);
+    background: var(--p2-raise, color-mix(in srgb, var(--g-text) 13%, transparent));
+}
+
+.p2-canvascfg-anchor button.is-on {
+    color: var(--g-text);
+    background: var(--p2-raise-hi, color-mix(in srgb, var(--g-text) 19%, transparent));
+}
+
+.p2-canvascfg-next {
+    font-size: 12px;
+    color: var(--g-text-dim);
+    font-variant-numeric: tabular-nums;
+}
+
+.p2-canvascfg-next.is-bad {
+    color: var(--g-danger, #e5484d);
+}
 .p2-brush-swatches .p2-swatch {
     width: 18px;
     height: 18px;
@@ -3816,6 +3869,18 @@ html:not([data-hover-expand="off"]) .p2-group-tool.has-more:hover .p2-tool-menu 
     display: flex;
     justify-content: flex-end;
 }
+
+/* 阵列复制：一列 / 一圈两套字段，标签对齐，数字框定宽（同上，浮层里不撑满）。 */
+.p2-array-pop { width: 260px; }
+.p2-array-pop .p2-field-label { flex-basis: 56px; }
+.p2-array-pop .p2-number { flex: 1 1 auto; min-width: 0; height: 26px; }
+.p2-array-pop .p2-seg { align-self: flex-start; }
+.p2-array-pop .p2-field .p2-seg { align-self: auto; }
+.p2-array-dirs { display: flex; gap: 2px; }
+.p2-array-dirs .p2-icon-button { width: 26px; height: 26px; }
+.p2-array-dirs .p2-icon-button svg { width: 14px; height: 14px; }
+.p2-array-dirs .p2-icon-button.is-on { color: var(--g-text); background: var(--p2-raise); }
+.p2-array-pop .p2-text-button.is-on { align-self: flex-end; }
 
 /* 替换颜色：A → B 一行，下面一排这几张里用到的颜色，点哪个就从哪个换。 */
 .p2-rc-pair {

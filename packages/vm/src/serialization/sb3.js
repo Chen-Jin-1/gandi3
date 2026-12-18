@@ -82,7 +82,12 @@ const addRigExtensionDependencies = (target, extensions) => {
  */
 const addConfigExtensionDependencies = (configs, extensions) => {
     if (!configs || typeof configs !== 'object') return;
+    // `gandiParticles: {v: 2}` 只是格式标记（扩展一存档就写），里面没有效果。卸载扩展后它还留在作品里，
+    // 拿它当依赖的话作品一重开扩展又自己装回来（#827）。只有标记、没有效果的不算
+    const markerOnly = value => value && typeof value === 'object' && !Array.isArray(value) &&
+        Object.keys(value).length === 1 && Object.prototype.hasOwnProperty.call(value, 'v');
     for (const key of Object.keys(configs)) {
+        if ((key === 'gandiParticles' || key === 'witcatParticles') && markerOnly(configs[key])) continue;
         if (key === 'gandiParticles' || key === 'witcatParticles' || key.startsWith('gandiParticles/')) {
             extensions.add('gandiParticles');
             return;

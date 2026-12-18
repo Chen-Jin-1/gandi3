@@ -542,6 +542,12 @@
     background: var(--g-hover);
 }
 
+/* 靠右摆法：头部的折叠键挪到了右端（积木库 paletteRight 的 .toolboxHeader 右对齐），这颗换到左端，不然两颗叠在一起（#820）。 */
+.toolbox-area.is-palette-right > .toolbox-quickadd-button {
+    right: auto;
+    left: 6px;
+}
+
 .toolbox-area.is-palette-grid > .toolbox-quickadd-button {
     top: 6px;
     right: 38px;

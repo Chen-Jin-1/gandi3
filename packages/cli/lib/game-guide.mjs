@@ -131,6 +131,8 @@ export const gameGuide = `Build a whole game from nothing. The project is a fold
     a key with "down":true is released when the run ends unless it has "hold":true; continue with "greenFlag":false.
   gandi state --sprite Hero --engine   position plus what physics sees (body type, velocity, grounded, inWater)
   run results carry extensionWarnings: a block that failed inside an extension, a hidden sprite that still collides.
+  extensionErrors (run and gandi logs) names each extension the runner could not load and why; its blocks then fail
+    to compile (IR: Unknown input). Compare runner "host-stage", and report the message instead of working around it.
   Test each part of the level by placing the player there: "setup":[{"frame":5,"sprites":{"Hero":{"x":2400,"y":300}}}].
     setup without a frame applies after the first frame; a green-flag script that moves the sprite later (after a wait)
     moves it back, so give setup a frame after your own start-up code.

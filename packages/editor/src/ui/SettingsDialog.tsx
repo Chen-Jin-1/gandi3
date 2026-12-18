@@ -27,6 +27,7 @@ import {available, nameOf, t, t as i18nT, tm} from '@/i18n';
 import {Row, Select, Toggle} from './SettingsControls';
 import './settings.css';
 import {useDismissBlocklyChaff} from './blocklyChaff';
+import {exportSettingsFile, importSettingsFile} from './settingsFile';
 import {noticeSoundEnabled, setNoticeSoundEnabled, unlockNoticeSound} from '@/collab/comments/noticeSound';
 import {clientBridge} from '@/client/mode';
 
@@ -401,6 +402,17 @@ const SettingsDialog: React.FC<{onClose: () => void; initialSection?: Section}> 
                                             openAnnouncements();
                                         }}
                                     >{i18nT('查看')}</button>
+                                </Row>
+                                <Row
+                                    label={i18nT('导出、导入设置')}
+                                    hint={i18nT('设置、主题、快捷键、插件和布局存成一个文件，换设备或分享给别人时导入')}
+                                >
+                                    <button type="button" className="settings-button" onClick={exportSettingsFile}>
+                                        {i18nT('导出')}
+                                    </button>
+                                    <button type="button" className="settings-button" onClick={importSettingsFile}>
+                                        {i18nT('导入')}
+                                    </button>
                                 </Row>
                                 <Row
                                     label={i18nT('界面大小')}
@@ -812,6 +824,15 @@ const SettingsDialog: React.FC<{onClose: () => void; initialSection?: Section}> 
                                     <Toggle
                                         on={settings.stageDragInEditor}
                                         onChange={on => setSetting('stageDragInEditor', on)}
+                                    />
+                                </Row>
+                                <Row
+                                    label={i18nT('双击舞台上的角色时切换到它')}
+                                    hint={i18nT('关闭后双击舞台不会切换正在编辑的角色')}
+                                >
+                                    <Toggle
+                                        on={settings.stageDoubleClickSelects}
+                                        onChange={on => setSetting('stageDoubleClickSelects', on)}
                                     />
                                 </Row>
                                 <Row label={i18nT('消息提示音')}>

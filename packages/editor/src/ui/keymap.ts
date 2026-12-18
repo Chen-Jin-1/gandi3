@@ -464,6 +464,13 @@ export const COMMANDS: Command[] = [
         group: tm('造型编辑器 · 矢量'),
         fallback: 'ctrl+shift+o'
     },
+    /* Illustrator 的「连接」也是 Ctrl+J。浏览器里 Ctrl+J 是打开下载，画布有焦点时这里先拦下。 */
+    {
+        id: 'paint.vec.join',
+        label: tm('连接路径'),
+        group: tm('造型编辑器 · 矢量'),
+        fallback: 'ctrl+j'
+    },
     {
         id: 'paint.vec.toggleCorner',
         label: tm('切换角点/平滑点'),

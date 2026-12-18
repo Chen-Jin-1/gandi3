@@ -18,9 +18,9 @@ import {tweenNode} from './tween';
 import {shiftFill, shiftStroke} from './recolor';
 import {
     IDENTITY, Mat, Rect, Vec, apply, applyVector, compose, invert, rectUnion,
-    scaling, translation, vec
+    rotation, scaling, translation, vec
 } from './geom';
-import {selectionBounds} from './transform';
+import {applyToSelection, bakeOwnTransform, isDistorted, selectionBounds} from './transform';
 
 /**
  * The things a menu item or a panel button does.
@@ -482,6 +482,159 @@ export const applyStyle = (doc: Doc, ids: NodeId[], style: GraphicStyle): Doc =>
         });
     }
     return out;
+};
+
+/* Copy / paste style ------------------------------------------------------ */
+
+/**
+ * 「复制样式」记下的一份外观：比 GraphicStyle 多圆角。
+ *
+ * 圆角只在来源是路径或位图时记（文字、组没有圆角），粘的时候也只落到路径和位图上；来源
+ * 没有圆角这一项时 corner 是 undefined，目标原来的圆角不动 —— 从一段文字复制样式贴到
+ * 圆角矩形上，不该把它的角削平。
+ */
+export interface CopiedStyle extends GraphicStyle {
+    corner?: {radius: number | number[] | undefined; smoothing: number | undefined};
+}
+
+export const copyStyleOf = (node: SceneNode): CopiedStyle => ({
+    ...styleOf(node),
+    corner: node.kind === 'path'
+        ? {radius: node.cornerRadius, smoothing: node.cornerSmoothing}
+        : node.kind === 'raster' ? {radius: node.cornerRadius, smoothing: undefined} : undefined
+});
+
+/**
+ * 把复制下来的样式贴到每个选中的图形上，一份文档（一步撤销）。
+ *
+ * 各取所需，跟 Figma 的「粘贴属性」一样：路径和文字拿填充、描边（描边粗细在描边里），
+ * 所有图形都拿不透明度、混合和效果，路径和位图拿圆角。组没有自己的填充描边，只换组本身的
+ * 不透明度、混合和效果，组里的图形不动。
+ *
+ * 贴圆角时清掉逐点覆盖（右栏改整条路径的圆角也是这样），被拉伸过的路径先烘成真实尺寸，
+ * 圆角才是圆的（同 Design 的 undistorted）。
+ */
+export const pasteStyle = (doc: Doc, ids: NodeId[], style: CopiedStyle): Doc => {
+    let out = doc;
+    for (const id of ids) {
+        out = updateNode(out, id, node => {
+            let next = {
+                ...node,
+                effects: style.effects,
+                opacity: style.opacity,
+                blend: style.blend
+            } as SceneNode;
+            if (next.kind === 'path' || next.kind === 'text') {
+                next = {...next, fills: style.fills, strokes: style.strokes};
+            }
+            const corner = style.corner;
+            if (corner && next.kind === 'raster') {
+                next = {...next, cornerRadius: typeof corner.radius === 'number' ? corner.radius : undefined};
+            } else if (corner && next.kind === 'path') {
+                const rounds = Array.isArray(corner.radius)
+                    ? corner.radius.some(r => r > 0)
+                    : (corner.radius ?? 0) > 0;
+                if (rounds && isDistorted(next.transform)) {
+                    next = bakeOwnTransform(next);
+                }
+                if (next.kind === 'path') {
+                    const path = {
+                        subPaths: next.path.subPaths.map(sub => ({
+                            ...sub,
+                            anchors: sub.anchors.map(a => {
+                                if (a.cornerRadius === undefined) return a;
+                                const copy = {...a};
+                                delete copy.cornerRadius;
+                                return copy;
+                            })
+                        }))
+                    };
+                    const made: PathNode = {...next, path, cornerRadius: corner.radius, cornerSmoothing: corner.smoothing};
+                    if (made.cornerRadius === undefined) delete made.cornerRadius;
+                    if (!made.cornerSmoothing) delete made.cornerSmoothing;
+                    next = made;
+                }
+            }
+            return next;
+        });
+    }
+    return out;
+};
+
+/* Array copy -------------------------------------------------------------- */
+
+/**
+ * 阵列复制：一列等距排开，或者绕圆心排一圈。
+ *
+ * `count` 是做完之后的总个数，原来那份算第一个（Illustrator 的重复、Figma 插件都是这么数）。
+ *
+ * - line：沿 `angle`（度，0° 朝右、顺时针为正，跟节点手柄的角度一个约定）排开，`gap` 是相邻两份
+ *   之间的空隙（包围盒在这个方向上的投影之间），不是中心距 —— 改了图形大小，间距还是那么宽。
+ * - circle：`centre` 给了就绕它转（比如造型的旋转中心），没给就放在选区正下方 `radius` 处，原来那份
+ *   正好在 12 点钟。`sweep` 是总角度：转满 360° 时最后一份不跟第一份重合，所以 n 份平分一整圈；
+ *   不满一圈时首尾各占一头。`rotate` 关掉时每份只挪位置、不转。
+ */
+export type ArrayCopy =
+    | {kind: 'line'; count: number; gap: number; angle: number}
+    | {kind: 'circle'; count: number; radius: number; sweep: number; rotate: boolean; centre?: Vec};
+
+/** 阵列复制的圆心：没指定就在选区正下方 radius 处。界面上画预览也用它。 */
+export const arrayCentre = (box: Rect, spec: Extract<ArrayCopy, {kind: 'circle'}>): Vec =>
+    spec.centre ?? vec(box.x + (box.width / 2), box.y + (box.height / 2) + spec.radius);
+
+/** 第 k 份（0 是原件）在文档坐标里要套的矩阵。 */
+const arrayStep = (box: Rect, spec: ArrayCopy, k: number): Mat => {
+    if (spec.kind === 'line') {
+        const rad = (spec.angle * Math.PI) / 180;
+        const dir = vec(Math.cos(rad), Math.sin(rad));
+        const extent = (Math.abs(box.width * dir.x)) + (Math.abs(box.height * dir.y));
+        const step = extent + spec.gap;
+        return translation(dir.x * step * k, dir.y * step * k);
+    }
+    const full = Math.abs(Math.abs(spec.sweep) - 360) < 1e-9;
+    const parts = full ? spec.count : Math.max(1, spec.count - 1);
+    const theta = ((spec.sweep / parts) * k * Math.PI) / 180;
+    const centre = arrayCentre(box, spec);
+    if (spec.rotate) {
+        return rotation(theta, centre);
+    }
+    const mid = vec(box.x + (box.width / 2), box.y + (box.height / 2));
+    const moved = apply(rotation(theta, centre), mid);
+    return translation(moved.x - mid.x, moved.y - mid.y);
+};
+
+/**
+ * 做阵列：复制出 count - 1 份、摆好，连同原件编成一组。
+ *
+ * 选中的几个各自原地复制（插在原件后面，层序跟原件挨着），整组按选区的包围盒一起排。
+ * 只有同一个父级里的才编得了组（见 group），父级不同时只排不编。返回新文档和该选中的东西。
+ */
+export const arrayCopy = (doc: Doc, ids: NodeId[], spec: ArrayCopy): {doc: Doc; ids: NodeId[]} => {
+    const box = selectionBounds(doc, ids);
+    const count = Math.floor(spec.count);
+    if (!box || ids.length === 0 || !(count >= 2) || count > 1000) {
+        return {doc, ids: []};
+    }
+    let next = doc;
+    const made: NodeId[] = [...ids];
+    for (const id of ids) {
+        const node = findNode(next, id);
+        if (!node) continue;
+        const parent = parentOf(next, id);
+        const siblings = parent
+            ? (findNode(next, parent) as GroupNode | null)?.children ?? []
+            : next.children;
+        const at = siblings.findIndex(n => n.id === id) + 1;
+        const copies: SceneNode[] = [];
+        for (let k = 1; k < count; k++) copies.push(freshIds(node));
+        next = insertNodes(next, parent, at, copies);
+        copies.forEach((copy, i) => {
+            next = applyToSelection(next, [copy.id], arrayStep(box, spec, i + 1));
+            made.push(copy.id);
+        });
+    }
+    const grouped = group(next, made);
+    return grouped.id ? {doc: grouped.doc, ids: [grouped.id]} : {doc: next, ids: made};
 };
 
 /* Pathfinder -------------------------------------------------------------- */

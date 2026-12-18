@@ -1605,6 +1605,124 @@ html:not([data-hover-expand="off"]):not([data-hover-hold]) .paint-panel.is-dock-
 }
 
 /*
+ * 窄档、没固定属性栏（小窗、浮窗，#788）：画布和造型条优先。
+ *
+ * 左右两栏都是盖在画布上的抽屉，开不开都不让位：顶部工具条和造型条一直铺满整宽（两头只
+ * 让出把手那一条），工具条按钮收一号、放不下就横着滚，不折成两行压在画布上。选中图形不再
+ * 自动弹出属性栏、碰边也不展开（PaintPanel 的 narrowOpen 管开合，一次只开一边）——
+ * 这么窄的地方，一碰边就滑出一块面板盖住半张画布，比没有还糟。
+ * 抽屉的宽度按面板宽度算，留一条画布能看见自己在改什么。
+ */
+.paint-panel.is-narrow {
+    --p2-lane-l: 30px;
+    --p2-lane-r: 30px;
+    --p2-layers-w: min(216px, calc(100% - 64px));
+    --p2-dock-w: min(260px, calc(100% - 64px));
+}
+
+/* 位图模式左边那条竖栏是画布的边，不是抽屉：让开它（同 paint2.css 的 is-layers-off + p2-rail）。 */
+.paint-panel.is-narrow:has(.p2-rail) {
+    --p2-lane-l: calc(var(--p2-rail-w) + var(--p2-edge));
+}
+
+/*
+ * 工具条和它底下的操作条放不下就横着滚（滚轮也行，见 ui/sidewaysWheel），不折行。工具组的
+ * 菜单在窄档里是 portal 出去的（PaintPanel 给 compactTools），滚动容器裁不到它。缩放组放不下
+ * 就换到第二行、靠右，不压工具。
+ */
+.paint-panel.is-narrow .p2-lane {
+    gap: 6px;
+}
+
+.paint-panel.is-narrow .p2-toolbar {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.paint-panel.is-narrow :is(.p2-tools, .p2-nodebar) {
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+/* 操作条里的按钮本来居中、可折行；横着滚的时候从左排起，不然左边那几个滚不出来。 */
+.paint-panel.is-narrow .p2-nodebar {
+    justify-content: flex-start;
+}
+
+.paint-panel.is-narrow .p2-nodebar > * {
+    flex-shrink: 0;
+}
+
+.paint-panel.is-narrow :is(.p2-tools, .p2-nodebar)::-webkit-scrollbar {
+    display: none;
+}
+
+/* 碰边不展开：感应带拿掉（把手照旧）。属性栏那条碰撞区也不画（见 PaintPanel）。 */
+.paint-panel.is-narrow .p2-drawer-edge,
+.paint-panel.is-narrow .paint-dock-edge {
+    display: none;
+}
+
+html:not([data-hover-expand="off"]):not([data-hover-hold]) .paint-panel.is-narrow .p2-drawer-panel:hover {
+    /* 收着的抽屉滑出了画面，只有开着的那块会被指针碰到，这里不再额外展开。 */
+    transform: var(--p2-drawer-away);
+}
+
+html:not([data-hover-expand="off"]):not([data-hover-hold]) .paint-panel.is-narrow .p2-drawer.is-open .p2-drawer-panel:hover {
+    transform: none;
+}
+
+html:not([data-hover-expand="off"]):not([data-hover-hold]) .paint-panel.is-narrow.is-dock-off:has(.paint-dock-handle:hover:not(.is-hover-held)) .p2-dock,
+html:not([data-hover-expand="off"]):not([data-hover-hold]) .paint-panel.is-narrow.is-dock-off:has(.p2-dock:hover) .p2-dock {
+    transform: translateX(calc(100% + 20px));
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+}
+
+/* 抽屉开着时压在顶部工具条和造型条上面（它们不让位），但不盖住两侧的把手。 */
+.paint-panel.is-narrow .p2-drawer.is-left .p2-drawer-panel,
+.paint-panel.is-narrow .p2-dock {
+    z-index: 12;
+}
+
+.paint-panel.is-narrow .p2-drawer.is-left .p2-drawer-handle,
+.paint-panel.is-narrow .paint-dock-handle {
+    z-index: 13;
+}
+
+.paint-panel.is-narrow .p2-drawer.is-left .p2-drawer-handle {
+    left: 2px;
+}
+
+.paint-panel.is-narrow .paint-dock-handle {
+    right: 2px;
+}
+
+.paint-panel.is-narrow .p2-drawer.is-left .p2-drawer-panel {
+    left: 22px;
+    top: 8px;
+    bottom: 8px;
+}
+
+.paint-panel.is-narrow .p2-dock {
+    top: 8px;
+    right: 22px;
+    bottom: 8px;
+}
+
+/* 矮的时候（浮窗常见）造型条只留标题那一条，展开了也别超过一半高度。 */
+.paint-panel.is-narrow .p2-timeline {
+    max-height: max(36px, 50%);
+}
+
+.paint-panel.is-narrow .p2-tl-body {
+    overflow-y: auto;
+}
+
+/*
  * 顶部那条实在快放不下了,先把控件缩一号,而不是让缩放组折到第二行去。
  *
  * 窄档的轨道只有 560 左右;按钮从 34 缩到 30 把两张卡片压回同一行,图标还是

@@ -178,7 +178,8 @@ export const workerStage = (host: HTMLElement, post: Post, signal: AbortSignal) 
     const pointer = (event: PointerEvent, action: Pointer['action']): void => {
         if (!event.isPrimary) return;
         const point: Pointer = {type: 'pointer', action, button: Math.max(0, event.button),
-            x: event.offsetX / canvas.clientWidth, y: event.offsetY / canvas.clientHeight};
+            x: event.offsetX / canvas.clientWidth, y: event.offsetY / canvas.clientHeight,
+            ...(event.pointerType === 'touch' ? {touch: true} : {})};
         if (action === 'move') {
             move = point;
             if (!frame) frame = requestAnimationFrame(flush);

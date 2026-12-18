@@ -20,7 +20,7 @@ import {autoInterval, deleteRestorePoints, onRestorePointsChanged, restorePointB
 import {cloudState, deleteFromCloud, hasCloud, refreshCloud, saveToCloud} from './cloud';
 import {bytesOf, confirmPreview, startPreview, titleOf} from './preview';
 import {PickSpritesDialog, StorageDialog} from './dialogs';
-import {CloudIcon, EyeIcon, MoreIcon, PlusIcon, ReleaseIcon, RestoreIcon, StarIcon} from './icons';
+import {CloudIcon, EyeIcon, FilterIcon, MoreIcon, PlusIcon, ReleaseIcon, RestoreIcon, SearchIcon, StarIcon} from './icons';
 import {usePreview, usePreviewBusy, useVersions} from './store';
 import type {TargetChange, Version, VersionKind, VersionSource} from './types';
 import './history.css';
@@ -43,6 +43,39 @@ const KIND_LABEL: Record<VersionKind, string> = {
     risky: tm('改动前'),
     'before-restore': tm('还原前'),
     release: tm('发布')
+};
+
+/**
+ * 按怎么来的筛（#839）：「手动」是用户点「保存版本」存的；其余（停手自动存、保存时、CLI 改动前、
+ * 改动前、还原前）都算「自动」。发布记录两头都不算，只在「全部」里。
+ */
+type KindFilter = 'all' | 'manual' | 'auto';
+type TimeFilter = 'all' | 'today' | 'week';
+
+const KIND_FILTER_LABEL: Record<KindFilter, string> = {all: tm('手动和自动'), manual: tm('只看手动'), auto: tm('只看自动')};
+const TIME_FILTER_LABEL: Record<TimeFilter, string> = {all: tm('全部时间'), today: tm('今天'), week: tm('最近 7 天')};
+const KIND_CHIP: Record<KindFilter, string> = {all: '', manual: tm('手动'), auto: tm('自动')};
+const TIME_CHIP: Record<TimeFilter, string> = {all: '', today: tm('今天'), week: tm('7 天')};
+
+const kindPasses = (v: Version, f: KindFilter): boolean =>
+    f === 'all' || (f === 'manual' ? v.kind === 'manual' : v.kind !== 'manual' && v.kind !== 'release');
+
+/** 今天零点；「最近 7 天」是今天和前 6 天。 */
+const startOfDay = (daysAgo: number): number => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - daysAgo);
+    return d.getTime();
+};
+
+const timePasses = (v: Version, f: TimeFilter): boolean =>
+    f === 'all' || v.at >= startOfDay(f === 'today' ? 0 : 6);
+
+/** 名字或自动摘要里有这几个字（不分大小写）。 */
+const textPasses = (v: Version, q: string): boolean => {
+    if (!q) return true;
+    const hay = `${titleOf(v)}\n${v.summary}`.toLowerCase();
+    return hay.includes(q);
 };
 
 /** 连着这么多个同一种自动版本就收成一行 */
@@ -268,6 +301,11 @@ const HistoryPanel: React.FC = () => {
     const preview = usePreview();
     const busy = usePreviewBusy();
     const [filter, setFilter] = useState<Filter>('all');
+    const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+    const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [query, setQuery] = useState('');
+    const searchRef = useRef<HTMLInputElement>(null);
     const [openId, setOpenId] = useState<string | null>(null);
     const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
     const [menu, setMenu] = useState<ContextMenuState | null>(null);
@@ -284,13 +322,21 @@ const HistoryPanel: React.FC = () => {
     }, []);
 
     const cloudOn = hasCloud();
-    const shown = useMemo(() => all.filter(v => filter === 'all' || v.source === filter), [all, filter]);
+    const q = query.trim().toLowerCase();
+    /** 按种类、时间或名字筛过：时间线上只剩一部分，「当前作品」那一行也不画 */
+    const narrowed = kindFilter !== 'all' || timeFilter !== 'all' || q !== '';
+    const shown = useMemo(() => all.filter(v => (filter === 'all' || v.source === filter) &&
+        kindPasses(v, kindFilter) && timePasses(v, timeFilter) && textPasses(v, q)), [all, filter, kindFilter, timeFilter, q]);
     const days = useMemo(() => {
         const out: {key: string; title: string; entries: Entry[]}[] = [];
         let bucket: Version[] = [];
         let key = '';
         const flush = (): void => {
-            if (bucket.length) out.push({key, title: dayTitle(bucket[0].at), entries: entriesOf(bucket)});
+            // 搜名字时不收起连着的自动版本：搜到的就是要看的，收成一行等于又藏起来
+            if (bucket.length) {
+                out.push({key, title: dayTitle(bucket[0].at), entries: q ? bucket.map(version => ({type: 'version' as const, version})) :
+                    entriesOf(bucket)});
+            }
             bucket = [];
         };
         for (const v of shown) {
@@ -303,7 +349,32 @@ const HistoryPanel: React.FC = () => {
         }
         flush();
         return out;
-    }, [shown]);
+    }, [shown, q]);
+
+    useEffect(() => {
+        if (searchOpen) searchRef.current?.focus();
+    }, [searchOpen]);
+
+    const closeSearch = (): void => {
+        setQuery('');
+        setSearchOpen(false);
+    };
+
+    const clearNarrowing = (): void => {
+        setKindFilter('all');
+        setTimeFilter('all');
+        closeSearch();
+    };
+
+    const filterMenu = (e: React.MouseEvent): void => {
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        setMenu({x: r.left, y: r.bottom + 4, items: [
+            ...(Object.keys(KIND_FILTER_LABEL) as KindFilter[]).map(id => ({label: t(KIND_FILTER_LABEL[id]),
+                hint: kindFilter === id ? '✓' : undefined, onClick: () => setKindFilter(id)})),
+            ...(Object.keys(TIME_FILTER_LABEL) as TimeFilter[]).map((id, i) => ({label: t(TIME_FILTER_LABEL[id]),
+                border: i === 0, hint: timeFilter === id ? '✓' : undefined, onClick: () => setTimeFilter(id)}))
+        ]});
+    };
 
     const local = all.filter(v => v.source === 'local');
     const inRoom = (): boolean => Boolean(getCollabState().room || getCollabState().joining);
@@ -493,6 +564,15 @@ const HistoryPanel: React.FC = () => {
                         ))}
                     </div>
                     <span className="ghist-spacer" />
+                    <button type="button" className={`ghist-icon-btn${searchOpen ? ' is-on' : ''}`} title={t('按名称搜索')}
+                        aria-label={t('搜索')} aria-pressed={searchOpen}
+                        onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}>
+                        <SearchIcon />
+                    </button>
+                    <button type="button" className={`ghist-icon-btn${kindFilter !== 'all' || timeFilter !== 'all' ? ' is-on' : ''}`}
+                        title={t('按手动 / 自动、时间筛选')} aria-label={t('筛选')} onClick={filterMenu}>
+                        <FilterIcon />
+                    </button>
                     <button type="button" className="ghist-icon-btn" title={t('管理：多选、批量删除')} aria-label={t('管理')}
                         onClick={() => {
                             setManaging(true);
@@ -511,9 +591,46 @@ const HistoryPanel: React.FC = () => {
                 </div>
             )}
 
+            {searchOpen || kindFilter !== 'all' || timeFilter !== 'all' ? (
+                <div className="ghist-find">
+                    {searchOpen ? (
+                        <label className="ghist-search">
+                            <SearchIcon />
+                            <input
+                                ref={searchRef}
+                                value={query}
+                                placeholder={t('搜索版本名称')}
+                                aria-label={t('搜索版本名称')}
+                                onChange={e => setQuery(e.target.value)}
+                                onKeyDown={e => {
+                                    e.stopPropagation();
+                                    if (e.key === 'Escape') closeSearch();
+                                }}
+                            />
+                            {query ? (
+                                <button type="button" className="ghist-chip-x" aria-label={t('清空')} onClick={() => {
+                                    setQuery('');
+                                    searchRef.current?.focus();
+                                }}>×</button>
+                            ) : null}
+                        </label>
+                    ) : null}
+                    {kindFilter !== 'all' ? (
+                        <span className="ghist-chip">{t(KIND_CHIP[kindFilter])}
+                            <button type="button" className="ghist-chip-x" aria-label={t('清除筛选')} onClick={() => setKindFilter('all')}>×</button>
+                        </span>
+                    ) : null}
+                    {timeFilter !== 'all' ? (
+                        <span className="ghist-chip">{t(TIME_CHIP[timeFilter])}
+                            <button type="button" className="ghist-chip-x" aria-label={t('清除筛选')} onClick={() => setTimeFilter('all')}>×</button>
+                        </span>
+                    ) : null}
+                </div>
+            ) : null}
+
             <div className="ghist-body">
                 <ol className="ghist-line">
-                    {(filter === 'all' || filter === 'local') && !managing ? (
+                    {(filter === 'all' || filter === 'local') && !managing && !narrowed ? (
                         <li className={`ghist-item is-current${preview ? '' : ' is-here'}`}>
                             <span className="ghist-node" aria-hidden="true" />
                             <div className="ghist-row is-static">
@@ -587,6 +704,11 @@ const HistoryPanel: React.FC = () => {
                 {error ? (
                     <p className="ghist-empty">{t('无法读取本机版本：{message}', {
                         message: error instanceof Error ? error.message : String(error)})}</p>
+                ) : shown.length === 0 && narrowed ? (
+                    <p className="ghist-empty">
+                        {t('没有符合条件的版本')}
+                        <button type="button" className="ghist-link" onClick={clearNarrowing}>{t('清除筛选')}</button>
+                    </p>
                 ) : shown.length === 0 ? (
                     <p className="ghist-empty">
                         {filter === 'cloud' ? (cloud.loading ? t('正在读取云端版本…') : cloud.error ?

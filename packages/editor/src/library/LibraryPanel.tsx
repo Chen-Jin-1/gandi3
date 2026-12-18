@@ -43,6 +43,7 @@ import {assetOf, thumbUrl} from './thumbs';
 import {useLibrary, usagesOf, type EntryView} from './useLibrary';
 import './library.css';
 import {t as i18nT, tm} from '@/i18n';
+import {SOUND_ACCEPT as UPLOAD_SOUND_ACCEPT} from '@/vm/upload';
 
 /**
  * 「资源」面板：作品级的造型 / 声音 / 文件一张表。
@@ -66,7 +67,8 @@ import {t as i18nT, tm} from '@/i18n';
 const LEAVE_MS = 180;
 
 const IMAGE_ACCEPT = 'image/svg+xml,image/png,image/jpeg,image/bmp,image/gif,.svg,.png,.jpg,.jpeg,.bmp,.gif';
-const SOUND_ACCEPT = 'audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/wave,.mp3,.wav';
+// ogg、aac、flac 这些上传时转成 wav（vm/upload 的 parseSoundFile）
+const SOUND_ACCEPT = UPLOAD_SOUND_ACCEPT;
 
 const SORT_LABEL: Record<LibrarySort, string> = {name: tm('按名称'), type: tm('按类型'), uses: tm('按引用')};
 const FILTER_LABEL: Record<LibraryFilter, string> = {

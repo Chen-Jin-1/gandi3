@@ -1394,6 +1394,8 @@ const ToolboxPanel: React.FC<{
                     {/* 放大镜里加一个 +：网格摆法里它紧挨着积木搜索框，两颗都是纯放大镜会分不清 */}
                     <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" />
                     <path d="M15.4 15.4L21 21" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                    {/* 原来注释写了「加一个 +」，图上却没有，看着就是搜索（#820） */}
+                    <path d="M10.5 7.8v5.4M7.8 10.5h5.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
                 </svg>
             </button>
             <button

@@ -616,7 +616,7 @@ const ArrangeView: React.FC<ArrangeViewProps> = ({
     const [markerRename, setMarkerRename] = useState<{id: string; name: string} | null>(null);
     /** 正在就地改名的轨道 id。和声音库那边的文件夹改名是同一种手势。 */
     const [renaming, setRenaming] = useState<string | null>(null);
-    const [picker, setPicker] = useState<{trackId: string; x: number; y: number} | null>(null);
+    const [picker, setPicker] = useState<{trackId: string; x: number; y: number; top?: number} | null>(null);
 
     const pal = usePalette();
     const tracks = score.tracks;
@@ -2122,7 +2122,7 @@ const ArrangeView: React.FC<ArrangeViewProps> = ({
                         onClick={e => {
                             e.stopPropagation();
                             const box = (e.currentTarget as Element).getBoundingClientRect();
-                            setPicker({trackId: track.id, x: box.left, y: box.bottom + 4});
+                            setPicker({trackId: track.id, x: box.left, y: box.bottom + 4, top: box.top});
                         }}
                     >
                         <Icon name={instrumentIcon(track.instrument)} size={12} />

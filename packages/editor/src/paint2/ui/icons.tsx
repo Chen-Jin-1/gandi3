@@ -1,8 +1,9 @@
 import React from 'react';
 import {
-    LuBrush, LuCircle, LuCrop, LuEraser, LuFilm, LuHighlighter, LuImagePlus, LuLasso, LuMagnet, LuMousePointer2, LuMoon,
-    LuMove, LuPaintBucket, LuPaintRoller, LuPencil, LuPenTool, LuPentagon, LuPipette, LuRuler, LuSquare,
-    LuSquareDashed, LuStar, LuSun, LuType, LuWandSparkles
+    LuArrowDown, LuArrowDownLeft, LuArrowDownRight, LuArrowLeft, LuArrowRight, LuArrowUp, LuArrowUpLeft,
+    LuArrowUpRight, LuBrush, LuCircle, LuCrop, LuEraser, LuFilm, LuHighlighter, LuImagePlus, LuLasso, LuMagnet,
+    LuMaximize2, LuMousePointer2, LuMoon, LuMove, LuPaintBucket, LuPaintRoller, LuPencil, LuPenTool, LuPentagon,
+    LuPipette, LuRuler, LuSquare, LuSquareDashed, LuStar, LuSun, LuType, LuWandSparkles
 } from 'react-icons/lu';
 
 /**
@@ -65,6 +66,15 @@ const StageIcon: React.FC = () => (
     </Drawn>
 );
 
+/** 阵列复制：一排三个小方块，后两个虚一点 —— 原件加两份副本。 */
+const ArrayIcon: React.FC = () => (
+    <Drawn>
+        <rect x="2" y="8" width="6" height="8" rx="1.5" />
+        <rect x="10" y="8" width="5" height="8" rx="1.5" strokeOpacity="0.7" />
+        <rect x="17" y="8" width="5" height="8" rx="1.5" strokeOpacity="0.45" />
+    </Drawn>
+);
+
 /** 节点：指针加一个锚点方块 —— Lucide 的样条曲线更像「画曲线」，不像「编辑节点」。 */
 const NodeIcon: React.FC = () => (
     <Drawn>
@@ -109,5 +119,22 @@ export const icons = {
     sun: lu(LuSun),
     stage: <StageIcon />,
     rulers: lu(LuRuler),
-    snap: lu(LuMagnet)
+    snap: lu(LuMagnet),
+    array: <ArrayIcon />
+};
+
+/**
+ * 八个方向和「四周」，位图「扩大画布」的方向格用。按九宫格的顺序排（左上 → 右下），
+ * 正中那格是四周一起扩。
+ */
+export const compass = {
+    nw: lu(LuArrowUpLeft),
+    n: lu(LuArrowUp),
+    ne: lu(LuArrowUpRight),
+    w: lu(LuArrowLeft),
+    all: lu(LuMaximize2),
+    e: lu(LuArrowRight),
+    sw: lu(LuArrowDownLeft),
+    s: lu(LuArrowDown),
+    se: lu(LuArrowDownRight)
 };

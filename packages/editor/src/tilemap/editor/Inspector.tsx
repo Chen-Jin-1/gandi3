@@ -2,7 +2,7 @@ import React, {useEffect, useRef} from 'react';
 import {LuLayoutGrid, LuMap, LuMapPin, LuPencil, LuPlus, LuSparkles, LuTrash2, LuX} from 'react-icons/lu';
 import {Field, NumberField, Segmented, Select} from '@/paint2/ui/bits';
 import Drawer from '@/paint2/ui/Drawer';
-import {Fold, Switch} from '@/paint2/ui/kit';
+import {Fold, Switch, Tag} from '@/paint2/ui/kit';
 import {ColourSwatch} from '@/ui/ColourPicker';
 import {ask} from '@/ui/ask';
 import {engine} from '@/vm/engine';
@@ -403,10 +403,16 @@ const TilePreview: React.FC<{tileset: Tileset; index: number; revision: number}>
             c.setTransform(dpr, 0, 0, dpr, 0, 0);
             c.clearRect(0, 0, box, box);
             c.imageSmoothingEnabled = false;
-            c.drawImage(image,
-                margin + (col * (tw + spacing)), margin + (row * (th + spacing)),
-                (tilesW * tw) + ((tilesW - 1) * spacing), (tilesH * th) + ((tilesH - 1) * spacing),
-                (box - w) / 2, (box - h) / 2, w, h);
+            // 一格一格搬：格子之间有留空时，整片一起搬会把留空也画进去，中间多出缝
+            const cw = w / tilesW;
+            const ch = h / tilesH;
+            for (let y = 0; y < tilesH; y++) {
+                for (let x = 0; x < tilesW; x++) {
+                    c.drawImage(image,
+                        margin + ((col + x) * (tw + spacing)), margin + ((row + y) * (th + spacing)), tw, th,
+                        ((box - w) / 2) + (x * cw), ((box - h) / 2) + (y * ch), cw, ch);
+                }
+            }
         };
         paint(0);
         if (frames <= 1) {
@@ -1019,7 +1025,39 @@ const TerrainPreview: React.FC<{tileset: Tileset; terrain: Terrain; revision: nu
     return <canvas ref={canvasEl} className="tme-terrain-preview" />;
 };
 
-const TerrainForm: React.FC<Props & {tileset: Tileset; terrain: Terrain}> = ({spriteId, target, tileset, terrain, readOnly, ui, revision}) => {
+/**
+ * 跨瓦片集「也算这种」：别的瓦片集整套，或者那上面的某种地形。草地和泥土在两张图上时，
+ * 草地朝泥土那一侧就不画边。只在这只角色有两套以上瓦片集时出现。
+ */
+const JoinOtherSets: React.FC<{
+    store: TilemapStore; tileset: Tileset; terrain: Terrain; readOnly: boolean;
+    set: (patch: Record<string, unknown>) => void;
+}> = ({store, tileset, terrain, readOnly, set}) => {
+    const others = store.tilesets.filter(item => item !== tileset);
+    if (others.length === 0 || terrain.mode === 'corner') {
+        return null;
+    }
+    const joinWith = terrain.joinWith ?? [];
+    const toggle = (id: string): void => set({joinWith: joinWith.includes(id) ? joinWith.filter(x => x !== id) : [...joinWith, id]});
+    return (
+        <Fold id="tilemap.terrain.joinWith" title={t('与其他瓦片集相接')}
+            summary={joinWith.length ? t('{n} 项', {n: joinWith.length}) : t('无')}>
+            <span className="tme-count">{t('选中的瓦片集或地形在地图上与这种地形相邻时，视为同一种，相接处不显示边框')}</span>
+            {others.map(other => (
+                <div key={other.id} className="tme-chip-row">
+                    <Tag on={joinWith.includes(other.id)} disabled={readOnly} title={t('这套瓦片集的任何一块')}
+                        onClick={() => toggle(other.id)}>{other.name}</Tag>
+                    {other.terrains.map(item => (
+                        <Tag key={item.id} on={joinWith.includes(item.id)} disabled={readOnly}
+                            onClick={() => toggle(item.id)}>{`${other.name} · ${item.name}`}</Tag>
+                    ))}
+                </div>
+            ))}
+        </Fold>
+    );
+};
+
+const TerrainForm: React.FC<Props & {tileset: Tileset; terrain: Terrain}> = ({spriteId, target, store, tileset, terrain, readOnly, ui, revision}) => {
     const settings = useSettings();
     const [saveName, setSaveName] = React.useState('');
     const tiles = terrainTilesOf(tileset, terrain);
@@ -1082,6 +1120,7 @@ const TerrainForm: React.FC<Props & {tileset: Tileset; terrain: Terrain}> = ({sp
                     t('尚无瓦片。请在图上框选已绘制的区域，或应用下方的排法')}</span>
                 {unpainted ? <span className="tme-count" style={{color: 'var(--g-danger)'}}>{t('有 {n} 块尚未绘制（红色虚线框）', {n: unpainted})}</span> : null}
             </Fold>
+            <JoinOtherSets store={store} tileset={tileset} terrain={terrain} readOnly={readOnly} set={set} />
             <Fold id="tilemap.terrain.layout" title={t('排法')} summary={t('一次性设置一组瓦片的连接')}>
                 {candidates && candidates.ids.length > 1 ? (
                     <div className="tme-terrain-candidates">
