@@ -425,7 +425,7 @@
   "Gandi 3 暂不支持的选项": [
     "src/ui/ExportDialog.tsx:668"
   ],
-  "Gandi 3.0 由 kukemc 和 witcat 独立开发。编辑器与运行时几乎重写了整个 Scratch，性能大幅提升，并自主研发了完整的 Gandi 3.0 引擎系统，使 Scratch 成为真正的游戏引擎。": [
+  "Gandi 3.0 最初由 kukemc 和 witcat 独立开发，开源后由社区共同完善。感谢每一位贡献者！编辑器与运行时几乎重写了整个 Scratch，性能大幅提升，并自主研发了完整的 Gandi 3.0 引擎系统，使 Scratch 成为真正的游戏引擎。": [
     "src/ui/AboutPane.tsx:198"
   ],
   "Gandi 扩展": [

@@ -857,6 +857,9 @@
 }
 
 .about-join {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     margin-left: 10px;
     text-decoration: none;
 }

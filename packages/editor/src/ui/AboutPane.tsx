@@ -18,6 +18,7 @@ const LINKS = [
     {name: tm('更新日志'), href: 'https://gandi.kuke.ink/docs/changelog.html'},
     {name: tm('反馈中心'), href: 'https://gandi.kuke.ink/feedback/'},
     {name: tm('官网'), href: 'https://gandi.kuke.ink/'},
+    {name: 'GitHub', href: 'https://github.com/kukemc/gandi3'},
     {name: 'Gandi CLI', href: 'https://cli.kuke.ink/'}
 ];
 
@@ -28,8 +29,7 @@ const MAKERS = [
 ];
 
 /** 交流群：点链接直接加群；群号给手动搜的人。 */
-// 群名是 QQ 上的名字，不翻
-const QQ_GROUP = {number: '760188536', name: '白猫酷可的项目大会', href: 'https://qm.qq.com/q/sEYHlufIJy'}; // @i18n-ignore
+const QQ_GROUP = {number: '760188536', href: 'https://qm.qq.com/q/sEYHlufIJy'};
 
 /**
  * GitHub 上的贡献者（只有真人），按提交数排。数据是 scripts/update-contributors.mjs 从 GitHub 拉下来存的，
@@ -195,7 +195,7 @@ const AboutPane: React.FC = () => {
                     ))}
                 </div>
                 <p className="about-statement">
-                    {t('Gandi 3.0 由 kukemc 和 witcat 独立开发。编辑器与运行时几乎重写了整个 Scratch，性能大幅提升，并自主研发了完整的 Gandi 3.0 引擎系统，使 Scratch 成为真正的游戏引擎。')}
+                    {t('Gandi 3.0 最初由 kukemc 和 witcat 独立开发，开源后由社区共同完善。感谢每一位贡献者！编辑器与运行时几乎重写了整个 Scratch，性能大幅提升，并自主研发了完整的 Gandi 3.0 引擎系统，使 Scratch 成为真正的游戏引擎。')}
                 </p>
                 <div className="about-systems">
                     {SYSTEMS.map(name => <span key={name} className="about-system">{t(name)}</span>)}
@@ -220,7 +220,6 @@ const AboutPane: React.FC = () => {
             <div className="settings-row">
                 <div className="settings-label">
                     {t('QQ 交流群')}
-                    <span className="settings-hint">{QQ_GROUP.name}</span>
                 </div>
                 <div className="settings-control">
                     <span className="settings-text about-qq">{QQ_GROUP.number}</span>
