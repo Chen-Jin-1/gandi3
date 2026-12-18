@@ -67,22 +67,6 @@
     min-height: 0;
 }
 
-/* Plus 有自己的顶栏；形态切换浮岛不能压在它的项目菜单上。 */
-.s2-plus-workshop {
-    position: absolute;
-    inset: calc(var(--s2-float) + var(--s2-toolbar) + var(--s2-3)) 0 0;
-    z-index: 4;
-    visibility: hidden;
-    opacity: 0;
-    pointer-events: none;
-}
-
-.s2-plus-workshop.is-active {
-    visibility: visible;
-    opacity: 1;
-    pointer-events: auto;
-}
-
 /*
  * 空状态是个例外：它要在**整块可见区域**里居中，不是在让位之后那块里。
  * 不撤销缩进的话，"这个角色还没有声音"会被顶到偏下，看着像没对齐。

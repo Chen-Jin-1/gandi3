@@ -94,8 +94,6 @@ import {addSoundFromLibrary, SOUNDS, type LibraryItem} from '@/libraries';
 import RecordModal from '@/sound/RecordModal';
 
 import SoundList, {type SoundListItem} from './SoundList';
-import Gandi3MusicEditorPlus from './Gandi3MusicEditorPlus';
-import {bindPlusDraftToSound, newPlusDraftKey, plusSoundSessionKey} from './gandi3MusicEditorPlusDraft';
 import {listPlaceOf, setListPlace} from './listPlace';
 import {setSoundClipboard, soundClipboard} from '../clipboard';
 import TransportBar, {type EditorShape} from './Transport';
@@ -385,9 +383,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         (targetId ? currentAsset(targetId, 'sound') : 0));
 
     const [shape, setShape] = useState<EditorShape>('wave');
-    const [plusSession, setPlusSession] = useState<{targetId: string; key: string} | null>(null);
-    const plusDraftKey = useRef<string | null>(null);
-    const selectedSoundItemId = targetId && !fileMode ? soundItemId(targetId, selected) : null;
     /* 走带条上那个跟随键要画出开没开；真正读这个值的是编曲台和卷帘。 */
     const follow = useFollowing();
     const [history, setHistory] = useState<History | null>(null);
@@ -603,7 +598,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         if (fileSource) {
             leaveSoundRef.current();
             transport.current?.stop();
-            setPlusSession(null);
             setFileProblem(null);
             setHistory(null);
             filePristine.current = null;
@@ -781,14 +775,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
 
     const sample = doc && isSampleDoc(doc) ? doc : null;
     const score = doc?.kind === 'score' ? doc.score : null;
-    // 声音会异步加载。等文档和当前选中的声音对上后再恢复它的 Plus 草稿。
-    const plusKey = !fileMode && score && targetId && plusSession?.targetId === targetId && (
-        draft.current
-            ? plusDraftKey.current === plusSession.key
-            : selectedSoundItemId && loadedSound.current?.targetId === targetId &&
-                loadedSound.current.id === selectedSoundItemId &&
-                plusSoundSessionKey(targetId, selectedSoundItemId) === plusSession.key
-    ) ? plusSession.key : null;
 
     /*
      * 乐曲和音色在波形/频谱形态下看什么。
@@ -1038,8 +1024,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
      */
     useEffect(() => {
         const onKey = (e: KeyboardEvent): void => {
-            // Plus 页有自己的走带/撤销；原乐曲的快捷键不能在这里生效。
-            if (plusKey) return;
             if (!(e.ctrlKey || e.metaKey) || e.isComposing) {
                 return;
             }
@@ -1063,12 +1047,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [history, plusKey]);
-
-    // 切到 Plus 时停掉原乐曲，避免两个播放器同时响。
-    useEffect(() => {
-        if (plusKey) transport.current?.stop();
-    }, [plusKey]);
+    }, [history]);
 
     /**
      * 编曲台底部被它自己的东西占掉了多高。
@@ -1491,7 +1470,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         try {
             if (draft.current && doc.kind === 'score') {
                 const fresh = doc.score;
-                const sessionKey = plusDraftKey.current;
                 /*
                  * **建曲子的那一刻就落进工程**，不等渲染。
                  *
@@ -1525,9 +1503,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                 /* 落地了，从此跟着资源走。 */
                 draft.current = false;
                 markPromoted(targetId, at);
-                const itemId = soundItemId(targetId, at);
-                if (sessionKey && itemId) bindPlusDraftToSound(targetId, itemId, sessionKey);
-                if (plusDraftKey.current === sessionKey) plusDraftKey.current = null;
                 setCurrentAsset(targetId, 'sound', at);
                 setAssetSeq(v => v + 1);
                 toastOk(render ? i18nT('已渲染并保存为新声音') : i18nT('已保存为新声音'));
@@ -1938,9 +1913,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
             clearMediaSource('audio');
             if (audioSource() !== null) return;
         }
-        const id = soundItemId(targetId, index);
-        const key = id && plusSoundSessionKey(targetId, id);
-        setPlusSession(key ? {targetId, key} : null);
         setCurrentAsset(targetId, 'sound', index);
         setNavBack(false);
         navigated.current = true;
@@ -1951,7 +1923,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     const showList = useCallback(() => {
         transport.current?.stop();
         leaveSoundRef.current();
-        setPlusSession(null);
         setNavBack(true);
         navigated.current = true;
         setInEditor(false);
@@ -2087,8 +2058,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
             /* 记住原文件名：再导出去时还叫这个，而不是一律「乐曲.mid」。 */
             draftName.current = file.name.replace(/\.(midi?|MIDI?)$/, '') || i18nT('乐曲');
             draftFolder.current = folder;
-            plusDraftKey.current = null;
-            setPlusSession(null);
             setHistory(createHistory({kind: 'score', score: fresh}));
             setTrackId(fresh.tracks[0]?.id ?? null);
             setPicked(new Set());
@@ -2178,8 +2147,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         /* 新建的曲子不该继承上一次导入的文件名。 */
         draftName.current = '';
         draftFolder.current = listPlaceOf(targetId);
-        plusDraftKey.current = null;
-        setPlusSession(null);
         setHistory(createHistory({kind: 'score', score: fresh}));
         setTrackId(fresh.tracks[0]?.id ?? null);
         setPicked(new Set());
@@ -2193,15 +2160,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
     }, [targetId]);
     const onNewScoreRef = useRef(onNewScore);
     onNewScoreRef.current = onNewScore;
-
-    /** 新曲使用自己的草稿，不影响声音库里上一首曲子。 */
-    const onNewScorePlus = useCallback(() => {
-        if (!targetId) return;
-        onNewScore();
-        const key = newPlusDraftKey(targetId);
-        plusDraftKey.current = key;
-        setPlusSession({targetId, key});
-    }, [onNewScore, targetId]);
 
     /* ---- 检查器 ------------------------------------------------------- */
 
@@ -2958,7 +2916,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         }
         return true;
     };
-    const railOpen = !plusKey && rail !== null && railShown(rail);
+    const railOpen = rail !== null && railShown(rail);
 
     /** 主区画什么。**每一条分支都必须有东西可画**（UI-SPEC 铁律 2）。 */
     const stage = (() => {
@@ -2981,10 +2939,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                     {i18nT('可录制音频、从素材库选择，或直接编写乐曲。')}
                 </Empty>
             );
-        }
-
-        if (plusKey) {
-            return null;
         }
 
         if (shape === 'wave') {
@@ -3223,7 +3177,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
         upload: () => filePick.current?.click(),
         record: () => setRecording(true),
         newScore: onNewScore,
-        newScorePlus: onNewScorePlus,
         importMidi: () => midiPick.current?.click()
     };
 
@@ -3458,11 +3411,6 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
 
             <div className="s2-stage">
                 <div className="s2-canvas-host">{stage}</div>
-                {plusKey ? (
-                    <div className="s2-plus-workshop is-active">
-                        <Gandi3MusicEditorPlus targetId={targetId} sessionKey={plusKey} />
-                    </div>
-                ) : null}
 
                 {/*
                   * 波形 / 频谱的横向滚动条。
@@ -3470,7 +3418,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 这两个共用同一个 `view`（采样帧），所以一条就够；乐曲那一档不画 ——
                   * 编曲台和卷帘各自带着自己的那条。
                   */}
-                {!plusKey && (shape === 'wave' || shape === 'spectrum') && shown && docLength(shown) > 0 ? (
+                {(shape === 'wave' || shape === 'spectrum') && shown && docLength(shown) > 0 ? (
                     <HScroll
                         from={view.from}
                         to={view.to}
@@ -3533,7 +3481,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 只是上一版无条件把 score 传了进去，于是每一页的工具栏长得
                   * 一模一样 —— 那正是"不管什么页面都是这个工具栏"。
                   */}
-                {plusKey ? null : <TransportBar
+                <TransportBar
                     state={tstate}
                     transport={transport.current}
                     hasDoc={!!doc}
@@ -3553,7 +3501,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                     canRedo={history?.canRedo ?? false}
                     onUndo={() => history?.undo()}
                     onRedo={() => history?.redo()}
-                />}
+                />
 
                 {/*
                   * 形态切换：**跟着这条声音是什么变**，切不过去的不画。
@@ -3561,7 +3509,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 采样只有波形/频谱，乐曲多一个编谱，音色只有音色。第一版四个
                   * 常驻按钮，结果四分之三的时候点过去都是"这不是那个"的空状态。
                   */}
-                {!plusKey && shapes.length > 1 ? (
+                {shapes.length > 1 ? (
                     <div className="s2-float is-shapes">
                         {shapes.map(s => (
                             <Btn
@@ -3592,8 +3540,8 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 因为那是十次里有九次要动的那一个。
                   */}
 
-                {/* 右栏：默认收起成一条图标带；Plus 页不显示原声音检查器。 */}
-                {plusKey ? null : <div className="s2-rail-tabs">
+                {/* 右栏：默认收起成一条图标带 */}
+                <div className="s2-rail-tabs">
                     {RAIL.map(p => {
                         if (!railShown(p.value)) {
                             return null;
@@ -3610,7 +3558,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                             </button>
                         );
                     })}
-                </div>}
+                </div>
 
                 {railOpen ? (
                     <div className="s2-rail">
@@ -3694,7 +3642,7 @@ const SoundEditor: React.FC<{targetId: string | null; followMedia?: boolean}> = 
                   * 曲子变成工程里的一条声音（渲染成音频），导出是把**音符**拿去
                   * 别的软件里接着编。
                   */}
-                {doc && !plusKey ? (
+                {doc ? (
                     <div
                         className="s2-save-row"
                         style={bottomInset ? {bottom: `calc(var(--s2-float) + ${bottomInset}px)`} : undefined}
