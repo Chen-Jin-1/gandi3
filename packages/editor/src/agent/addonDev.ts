@@ -60,10 +60,16 @@ function valid(m: Manifest) {
         ['plugin', 'extension', 'extension,plugin'].includes(Array.isArray(m.types) ? m.types.join(',') : '') &&
         m.types.every(type => type === 'extension' || type === 'plugin');
 }
-function guard(token: number) {
+// Settings reloads and automatic updates have no CLI operation to enforce room permissions.
+function checkCollabPermission() {
     const room = getCollabState();
-    if (token !== epoch || !running || !state.enabled || !state.trusted || state.paused || room.joining ||
-        (room.room && !room.perms.includes('edit.project'))) throw Error(t('当前无法加载开发模块'));
+    if (room.joining || (room.room && !room.perms.includes('edit.project'))) {
+        throw Object.assign(Error(t('当前无法加载开发模块')), {code:'E_PERM'});
+    }
+}
+function guard(token: number) {
+    if (token !== epoch || !running || !state.enabled || !state.trusted || state.paused) throw Error(t('当前无法加载开发模块'));
+    checkCollabPermission();
 }
 function remove() {
     if (!active) return;
@@ -78,6 +84,7 @@ function remove() {
     active = undefined;
 }
 async function load(m: Manifest, token: number) {
+    guard(token);
     const {payload, signature} = await request(`bundle/${m.revision}`);
     const key = await crypto.subtle.importKey('spki', bytes(m.key), {name:'ECDSA', namedCurve:'P-256'}, false, ['verify']);
     if (!await crypto.subtle.verify({name:'ECDSA', hash:'SHA-256'}, key, bytes(signature), new TextEncoder().encode(payload))) {
@@ -108,6 +115,7 @@ function install(m: Manifest, modules: Omit<NonNullable<typeof active>, 'manifes
     if (plugin && (plugin.default?.id !== id || typeof plugin.default.setup !== 'function' ||
         listPlugins().some(p => p.id === id && p !== active?.pluginRow))) throw Error(t('插件 ID 冲突或入口无效'));
     const url = `devkit:${id}`;
+    check();
     let pluginRow;
     try {
         if (plugin) pluginRow = installModule(plugin.default, url, false);
@@ -154,6 +162,7 @@ async function uploadFile(file: Upload, operation?: AddonRequest) {
     const check = () => {
         operation?.check();
         if (token !== epoch || !running || !state.enabled) failUpload('E_ADDON_DISCONNECTED', 'Development session ended');
+        checkCollabPermission();
     };
     uploading = true;
     let dispose: (() => void) | undefined;
@@ -174,7 +183,6 @@ async function uploadFile(file: Upload, operation?: AddonRequest) {
             update({found:{...state.found, revision}, error:undefined});
             return {id:state.found.id, revision, loadedRevision:state.loadedRevision, pending:true};
         }
-        pending = undefined;
         const modules = kind === 'extension' ? await engine.vm.extensionManager.readDevelopmentExtension(
             () => importAddon(source), check, operation?.signal) : undefined;
         dispose = modules?.dispose;
@@ -191,6 +199,7 @@ async function uploadFile(file: Upload, operation?: AddonRequest) {
         install(manifest, {extension:modules?.mod, instance:modules?.instance, plugin, dispose}, source, check, true);
         dispose = undefined;
         upload = {filename, kind, source};
+        pending = undefined;
         update({filename, found:manifest, paused:false, trusted:true});
         return {id, kind, filename, revision, loadedRevision:revision, blocks:state.blocks, source:'cli'};
     } catch (error) {
@@ -215,7 +224,13 @@ function schedule(delay = 1500) {
 export async function refresh(force = false) {
     if (!running || !state.enabled || state.paused || state.busy) return;
     if (upload) {
-        if (force) await uploadFile(pending ?? upload).catch(() => undefined);
+        if (force) {
+            const current = upload;
+            try { await uploadFile(pending ?? upload); }
+            catch (error) {
+                if (upload === current && (error as {code?:string})?.code === 'E_PERM') update({error:String(error)});
+            }
+        }
         return;
     }
     const token = epoch;
