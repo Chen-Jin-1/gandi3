@@ -45,7 +45,8 @@ export interface ExportSettings {
         escapeBehavior: 'unfullscreen-only' | 'exit-only' | 'unfullscreen-or-exit' | 'nothing';
         windowControls: 'default' | 'frameless';
     };
-    android: {orientation: 'unspecified' | 'landscape' | 'portrait'; fullscreen: boolean};
+    android: {orientation: 'unspecified' | 'landscape' | 'portrait'; fullscreen: boolean; packageName: string};
+    ios: {orientation: 'unspecified' | 'landscape' | 'portrait'; fullscreen: boolean; bundleIdentifier: string};
     webview2: {dataDirectoryMode: 'beside-exe' | 'choose'};
     compiler: {enabled: boolean; warpTimer: boolean; precompile: boolean};
     packagedRuntime: boolean;
@@ -127,7 +128,8 @@ export const defaultExportSettings = (init: DefaultExportSettingsInit = {}): Exp
             windowTitle: title, packageName: normalizePackageName(title), version: '1.0.0', icon: null,
             windowMode: 'window', escapeBehavior: 'unfullscreen-only', windowControls: 'default'
         },
-        android: {orientation: stageWidth >= stageHeight ? 'landscape' : 'portrait', fullscreen: true},
+        android: {orientation: stageWidth >= stageHeight ? 'landscape' : 'portrait', fullscreen: true, packageName: ''},
+        ios: {orientation: stageWidth >= stageHeight ? 'landscape' : 'portrait', fullscreen: true, bundleIdentifier: ''},
         webview2: {dataDirectoryMode: 'beside-exe'},
         compiler: {enabled: init.compiled ?? true, warpTimer: Boolean(init.warpTimer), precompile: false},
         packagedRuntime: true,
@@ -223,8 +225,14 @@ export const normalizeExportSettings = (settings: ExportSettings, allowedTargets
         (isObject(value) && value.type === 'html' && typeof value.content === 'string')
     );
     next.android = {
+        packageName: String(next.android?.packageName || '').trim(),
         fullscreen: next.android?.fullscreen !== false,
         orientation: oneOf(next.android?.orientation, ['landscape', 'portrait', 'unspecified'], 'unspecified')
+    };
+    next.ios = {
+        bundleIdentifier: String(next.ios?.bundleIdentifier || '').trim(),
+        fullscreen: next.ios?.fullscreen !== false,
+        orientation: oneOf(next.ios?.orientation, ['landscape', 'portrait', 'unspecified'], 'unspecified')
     };
     next.webview2 = {dataDirectoryMode: next.webview2?.dataDirectoryMode === 'choose' ? 'choose' : 'beside-exe'};
     next.includeCCWAPI = Boolean(next.includeCCWAPI);

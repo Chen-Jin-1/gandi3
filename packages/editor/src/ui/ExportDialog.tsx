@@ -39,6 +39,8 @@ const FORMAT_ICON: Record<string, React.ReactNode> = {
     'zip-one-asset': <LuGlobe />,
     'windows-webview2': <LuMonitor />,
     'webview2-win64': <LuMonitor />,
+    'wkwebview-mac': <LuMonitor />,
+    'ios-ipa': <LuSmartphone />,
     'electron-win64': <LuMonitor />,
     'electron-win32': <LuMonitor />,
     'electron-win-arm': <LuMonitor />,
@@ -141,8 +143,8 @@ const ExportDialog: React.FC<{
     snapshot: () => Promise<{sb3: ArrayBuffer; cover: string | null}>;
     onClose: () => void;
 }> = ({host, title, stage, projectSettings, introPreviews, snapshot, onClose}) => {
-    const formats = host.formats;
-    const allowed = useMemo(() => formats.map(f => f.value), [formats]);
+    const formats = useMemo(() => host.formats, [host]);
+    const allowed = useMemo(() => formats.filter(f => !f.unavailable).map(f => f.value), [formats]);
     const [settings, setSettings] = useState<ExportSettings>(() => ({
         ...defaultExportSettings({title, stageWidth: stage.width, stageHeight: stage.height, ...projectSettings}),
         target: allowed[0] ?? 'zip'
@@ -187,7 +189,7 @@ const ExportDialog: React.FC<{
     const pages = format?.pages ?? [];
     const visiblePages = PAGES.filter(item => item.id !== 'app' || pages.length > 0);
     const hasDesktop = pages.includes('desktop');
-    const hasAndroid = pages.includes('android');
+    const mobile = pages.includes('ios') ? 'ios' : pages.includes('android') ? 'android' : null;
     const hasWebview2 = pages.includes('webview2');
 
     useEffect(() => {
@@ -253,7 +255,7 @@ const ExportDialog: React.FC<{
             toast.success(t('导出完成'));
             onClose();
         } catch (cause) {
-            const msg = cause instanceof Error ? cause.message : t('导出失败');
+            const msg = cause instanceof Error ? cause.message : typeof cause === 'string' && cause ? cause : t('导出失败');
             if (!controller.signal.aborted) {
                 setError(msg);
                 setBuildFailed(msg);
@@ -347,12 +349,14 @@ const ExportDialog: React.FC<{
                                     {formats.map(f => (
                                         <button
                                             type="button" key={f.value}
-                                            className={`settings-card export-format${settings.target === f.value ? ' is-on' : ''}`}
+                                            className={`settings-card export-format${settings.target === f.value ? ' is-on' : ''}${f.unavailable ? ' is-unavailable' : ''}`}
+                                            disabled={Boolean(f.unavailable)}
+                                            title={f.unavailable || undefined}
                                             onClick={() => set({target: f.value})}
                                         >
                                             <span className="export-format-icon">{FORMAT_ICON[f.value] ?? <LuPackage />}</span>
                                             <b>{t(f.label)}</b>
-                                            <span>{t(f.hint)}</span>
+                                            <span>{f.unavailable ? f.unavailable : t(f.hint)}</span>
                                         </button>
                                     ))}
                                 </div>
@@ -563,23 +567,29 @@ const ExportDialog: React.FC<{
                                         />
                                     </Row>
                                 ) : null}
-                                {hasAndroid ? (
+                                {mobile ? (
                                     <>
-                                        <Row label={t('Android 屏幕方向')}>
+                                        <Row label={mobile === 'ios' ? t('iOS 包标识符') : t('Android 应用 ID')}>
+                                            <input className="settings-input export-wide" placeholder={t('留空自动生成，例如 com.example.game')}
+                                                value={mobile === 'ios' ? settings.ios.bundleIdentifier : settings.android.packageName ?? ''}
+                                                onChange={e => set(mobile === 'ios' ? {ios: {...settings.ios, bundleIdentifier: e.target.value}} :
+                                                    {android: {...settings.android, packageName: e.target.value}})} />
+                                        </Row>
+                                        <Row label={mobile === 'ios' ? t('iOS 屏幕方向') : t('Android 屏幕方向')}>
                                             <Select
-                                                value={settings.android.orientation}
+                                                value={settings[mobile].orientation}
                                                 options={[
                                                     {value: 'unspecified', label: t('自动旋转')},
                                                     {value: 'landscape', label: t('横屏')},
                                                     {value: 'portrait', label: t('竖屏')}
                                                 ]}
-                                                onChange={orientation => set({android: {...settings.android, orientation}})}
+                                                onChange={orientation => set({[mobile]: {...settings[mobile], orientation}})}
                                             />
                                         </Row>
-                                        <Row label={t('Android 沉浸式全屏')}>
+                                        <Row label={mobile === 'ios' ? t('iOS 隐藏状态栏') : t('Android 沉浸式全屏')}>
                                             <Toggle
-                                                on={settings.android.fullscreen}
-                                                onChange={fullscreen => set({android: {...settings.android, fullscreen}})}
+                                                on={settings[mobile].fullscreen}
+                                                onChange={fullscreen => set({[mobile]: {...settings[mobile], fullscreen}})}
                                             />
                                         </Row>
                                     </>

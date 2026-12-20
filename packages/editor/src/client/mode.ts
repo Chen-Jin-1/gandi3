@@ -106,6 +106,8 @@ export interface HostExportFormat {
     hint: string;
     /** 选了这个格式才出现的设置页，如 'desktop' / 'android'。 */
     pages?: string[];
+    /** 这台电脑现在打不了这个格式时的原因（比如缺编译工具）；给了就置灰并显示原因。 */
+    unavailable?: string;
 }
 
 export interface HostBuildPlanStep {
