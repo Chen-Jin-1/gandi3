@@ -300,7 +300,7 @@ export const installModule = (
     mod: PluginModule, url: string, remember = true
 ): InstalledPlugin => {
     if (installed.has(mod.id)) {
-        uninstallPlugin(mod.id, false);
+        uninstallPlugin(mod.id, false, !url.startsWith('devkit:'));
     }
     const undo: Array<() => void> = [];
     const scope = new PluginScope();
@@ -435,7 +435,7 @@ export const restoreHostPlugins = (): (() => void) => {
     return host.onHostPluginsChanged?.(run) || (() => undefined);
 };
 
-export const uninstallPlugin = (id: string, forget = true): void => {
+export const uninstallPlugin = (id: string, forget = true, closePanels = true): void => {
     const row = installed.get(id);
     if (!row) {
         return;
@@ -446,8 +446,10 @@ export const uninstallPlugin = (id: string, forget = true): void => {
      * 不收的话面板 id 还留在布局里，dock 会画一句「这个插件不在了」—— 那句话是给
      * 「上次装过、这次没装上」准备的，主动卸载还留着一块占位就是没收干净。
      */
-    (window as unknown as {__gandi3ClosePluginPanels?: (prefix: string) => void})
-        .__gandi3ClosePluginPanels?.(`plugin:${id}/`);
+    if (closePanels) {
+        (window as unknown as {__gandi3ClosePluginPanels?: (prefix: string) => void})
+            .__gandi3ClosePluginPanels?.(`plugin:${id}/`);
+    }
     row.dispose();
     installed.delete(id);
     if (forget) {

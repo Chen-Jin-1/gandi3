@@ -40,6 +40,7 @@
     "buffer": "6.0.3",
     "gifenc": "1.0.3",
     "gifuct-js": "2.1.2",
+    "html-to-image": "1.11.13",
     "jszip": "3.10.1",
     "lib0": "0.2.117",
     "linkedom": "0.18.12",

@@ -32,7 +32,13 @@ const startDownload = async operation => {
     return {promise, download: downloads.at(-1)};
 };
 const globalsClean = () => {
-    assert.equal(globalThis.Scratch, undefined);
+    // Legacy Gandi blocks may use Scratch.Cast after loading, but never a live VM or register hook.
+    if (globalThis.Scratch) {
+        assert.equal(globalThis.Scratch.vm, null);
+        assert.equal(globalThis.Scratch.runtime, null);
+        assert.equal(globalThis.Scratch.renderer, null);
+        assert.throws(() => globalThis.Scratch.extensions.register({getInfo:()=>({id:'late'})}), /too late/);
+    }
     for (const name of names.slice(4)) assert.equal(globalThis[name], undefined, `${name} must not leak`);
     assert.equal(dom.window.document.querySelectorAll('script').length, 0, 'no executable src nodes may be pending');
 };
@@ -95,6 +101,17 @@ try {
     assert.equal(manager.isExtensionLoaded('live'), true);
     assert.equal(vm.listenerCount('LOCALE_CHANGED'), localeBeforeLive + 1, 'loaded translation remains live');
     assert.deepEqual(globalThis.__extensionCancellation.executed, ['live']);
+    globalsClean();
+
+    const listenersBeforeUpload = vm.listenerCount('LOCALE_CHANGED');
+    const uploaded = await manager.readDevelopmentExtension(async () => {
+        globalThis.Scratch.extensions.register({getInfo:()=>({id:'localDemo',blocks:[]})});
+        return {};
+    });
+    assert.equal(uploaded.instance.getInfo().id, 'localDemo');
+    assert.equal(manager.isExtensionLoaded('localDemo'), false, 'registration deferred until editor checks pass');
+    uploaded.dispose();
+    assert.equal(vm.listenerCount('LOCALE_CHANGED'), listenersBeforeUpload);
     globalsClean();
 
     // CCW lookup can ignore cancellation, but its late URL must never begin a download.
@@ -255,17 +272,26 @@ try {
     assert.equal(guardFailure.code, 'E_PERM');
     assert.equal(globalThis.__extensionCancellation.executed.includes('guard'), false);
 
-    // Fail closed, not blob rewriting: relative AND bare module imports retain no falsely
-    // promised semantics. They require a separately supported native module-graph boundary.
+    // Static module graphs stay unsupported. Dynamic imports must go through the scoped importer.
     for (const source of ['import "./dependency.js";', 'import value from "bare-package";',
-        'globalThis.__extensionCancellation.executed.push("bad"); export default {};',
-        'import("./dependency.js");', 'import /* comment */ ("./dependency.js");',
+        'globalThis.__extensionCancellation.executed.push("bad"); export default {};']) {
+        const preparing = prepareExtensionScript('https://extensions.test/module.js');
+        await tick();
+        deliver(downloads.at(-1), source);
+        await assert.rejects(bounded(preparing), {code:'E_EXTENSION_MODULE'});
+    }
+    for (const source of ['import("./dependency.js");', 'import /* comment */ ("./dependency.js");',
         'import\u00a0\u2028("./unicode.js");',
         'const template = `outer ${`inner ${import("./nested.js")}`}`;']) {
         const preparing = prepareExtensionScript('https://extensions.test/module.js');
         await tick();
         deliver(downloads.at(-1), source);
-        await assert.rejects(bounded(preparing), {code:'E_EXTENSION_MODULE'});
+        const prepared = await bounded(preparing);
+        assert.equal(prepared.imports, 1);
+        const requests = [];
+        prepared.execute(specifier => requests.push(specifier));
+        assert.equal(requests.length, 1);
+        assert.ok(source.includes(requests[0]));
     }
     assert.equal(globalThis.__extensionCancellation.executed.includes('bad'), false);
 

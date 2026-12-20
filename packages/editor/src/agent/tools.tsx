@@ -50,6 +50,7 @@ import {schemaToken as schemaTokenOf} from './schemaToken';
 import {deleteRestorePoints, listRestorePoints, prepareRestore, listRestoreOperations, saveRestorePoint} from '@/restore/store';
 import {lintProject} from '@/lint/scan';
 import {BackgroundStage} from '@/runner/host';
+import {addonCommand, runnerAddon, type Upload} from './addonSession';
 import {createOperation, operationWait, projectOperationState, type OperationContext} from './operation';
 import {guardExtensionInstall} from '@/dsl/runtimeSchema';
 import {runSceneAction, pickSceneView, requireHostStageConfirmation, type SceneRuntimeArgs} from './sceneRuntime';
@@ -68,6 +69,7 @@ for (const event of ['FRAMERATE_CHANGED', 'STAGE_SIZE_CHANGED', 'GANDI_ASSET_UPD
     engine.vm.runtime.on(event, () => {projectVersion++;});
 engine.vm.on('PROJECT_LOADED', () => { projectVersion++; });
 const background = new BackgroundStage({
+    addon: runnerAddon,
     /*
      * 不调 storeProjectOptions：它往舞台上加一条配置注释并发 PROJECT_CHANGED —— 会改用户的作品（协作中还会写进
      * 协作文档），代号也跟着变，下一次又得重装。舞台尺寸 sb3 里本来就带（gandi.stage）。
@@ -82,6 +84,10 @@ const background = new BackgroundStage({
 // Whole-project replacement also replaces the background realm. Third-party extensions
 // may retain module/prototype state even after normal VM cleanup; never inherit it across projects.
 engine.vm.on('PROJECT_LOADING', () => background.dispose('Project replacement'));
+if (typeof window !== 'undefined') window.addEventListener?.('gandi-addon-changed', () => {
+    projectVersion++;
+    background.dispose('Development extension changed');
+});
 
 
 type Runner = 'background' | 'host-stage';
@@ -552,6 +558,15 @@ const executeTool = async (name: string, args: ToolArgs, context: OperationConte
         maxBytes: args.maxBytes as number | undefined,
         maxUncompressedBytes: args.maxUncompressedBytes as number | undefined
     });
+    case 'dev_addon': {
+        const check = () => {
+            if (!hasDeviceAuthorization(context)) throw new FileError('E_APPROVAL', t('请先授权本机 CLI'));
+            guardExtensionInstall(context);
+        };
+        check();
+        return addonCommand(String(args.action), args.id as string | undefined, {check, signal:context.signal,
+            upload: args.action === 'upload' ? args as unknown as Upload : undefined});
+    }
     case 'add_extension': {
         if (joining() || (collab() && !hasPerm('edit.project'))) throw denied('edit.project');
         const extensionId = String(args.extensionId);
@@ -574,6 +589,7 @@ const executeTool = async (name: string, args: ToolArgs, context: OperationConte
     case 'run_test_suite': {
         if (joining()) throw denied('read.project');
         return runSavedTestSuite(requestFiles, args as unknown as {ref: string; expectedRev: string; caseNames?: string[]}, {
+            addon: runnerAddon,
             version: () => projectVersion,
             options: () => runnerProjectOptions(engine.vm),
             save: async () => (await engine.vm.saveProjectSb3() as Blob).arrayBuffer()

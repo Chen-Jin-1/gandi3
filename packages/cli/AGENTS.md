@@ -4,6 +4,8 @@ Package: `@kukemc/gandi-cli`, executable: `gandi`, Node.js 20+. Install with `np
 
 ## The path
 
+Standalone extension/plugin debugging: `gandi guide addon-upload`. With Developer mode on and `gandi up` bound, use `gandi addon upload demo.js --type extension` or `--type plugin` (optional `--watch`). The human approves the file session. Inspect the returned ID with `gandi addon inspect ID`, `gandi addon test ID`, then `gandi addon unload ID`. No DevKit checkout is needed.
+
 ```sh
 gandi up                     # start the hub, wait for the editor, bind it (safe to repeat)
 gandi guide game             # read before building a game: folder layout, art, tile map, physics, camera, light, sound, tests

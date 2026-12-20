@@ -30,6 +30,7 @@ const LIMIT: Record<RunnerRequest['op'], number> = {load: 60000, run: 180000, st
 const READY_MS = 30000;
 
 export interface RunnerSource {
+    addon?(): import('@/agent/addonSession').RunnerAddon | undefined;
     /** 作品此刻的 sb3 字节 */
     save(): Promise<ArrayBuffer>;
     /** 作品的代号：每次改动都变（用来判断要不要重装） */
@@ -215,7 +216,8 @@ export class BackgroundStage {
         const sb3 = await this.saveBounded();
         check();
         if (this.frame !== frame) throw new RunnerError('E_RUNNER_CLOSED', 'Stage changed during save');
-        const loaded = await this.send({op: 'load', sb3, ...(options ? {options} : {})}, LIMIT.load) as
+        const addon = this.source.addon?.();
+        const loaded = await this.send({op: 'load', sb3, ...(addon ? {addon} : {}), ...(options ? {options} : {})}, LIMIT.load) as
             {warmMs?: number; skinsReady?: boolean; settings?: unknown};
         check();
         if (this.frame !== frame) throw new RunnerError('E_RUNNER_CLOSED', 'Stage changed during load');
