@@ -1099,6 +1099,7 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tempfile",
  "ureq",
  "webview2-com",
  "windows",

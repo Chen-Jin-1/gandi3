@@ -9,6 +9,7 @@
  *  4. 外部链接转系统默认浏览器打开；
  *  5. 内置本机 CLI 桥接与 `gandi up` 自动检测弹窗。
  */
+import {writeFileAtomic} from './writeFileAtomic';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
@@ -551,10 +552,7 @@ export const installHost = async (): Promise<void> => {
                         return;
                     }
                     void take().then(async snap => {
-                        await invoke('write_file_atomic', {
-                            path: target,
-                            bytes: Array.from(new Uint8Array(snap.bytes))
-                        });
+                        await writeFileAtomic(target, new Uint8Array(snap.bytes));
                         syncBoundProject(target, snap.title, snap.cover);
                     }).catch(() => undefined);
                 }, 400);
@@ -615,10 +613,7 @@ export const installHost = async (): Promise<void> => {
                 }
                 targetPath = chosen;
             }
-            await invoke('write_file_atomic', {
-                path: targetPath,
-                bytes: Array.from(new Uint8Array(bytes))
-            });
+            await writeFileAtomic(targetPath, new Uint8Array(bytes));
             currentFilePath = targetPath;
             syncBoundProject(targetPath, title, cover ?? null);
             revisionCounter += 1;
@@ -633,10 +628,7 @@ export const installHost = async (): Promise<void> => {
                 ...(ext ? {filters: [{name: `${ext.toUpperCase()} File`, extensions: [ext]}]} : {})
             });
             if (!chosen) return false;
-            await invoke('write_file_atomic', {
-                path: chosen,
-                bytes: Array.from(new Uint8Array(bytes))
-            });
+            await writeFileAtomic(chosen, new Uint8Array(bytes));
             return true;
         },
 
@@ -764,10 +756,7 @@ export const installHost = async (): Promise<void> => {
                 }
                 if (snapshotTaker) {
                     const snap = await snapshotTaker();
-                    await invoke('write_file_atomic', {
-                        path: currentFilePath,
-                        bytes: Array.from(new Uint8Array(snap.bytes))
-                    });
+                    await writeFileAtomic(currentFilePath, new Uint8Array(snap.bytes));
                     syncBoundProject(currentFilePath, snap.title, snap.cover);
                 }
             },
