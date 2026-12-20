@@ -2,6 +2,7 @@ mod cli;
 mod clipboard;
 mod collab_auth;
 mod drag_ghost;
+mod file_save;
 mod packager;
 mod projects;
 mod tearoff;
@@ -447,25 +448,6 @@ fn read_project_file(path: String) -> Result<ProjectFileData, String> {
 }
 
 #[tauri::command]
-fn write_file_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
-    let target = PathBuf::from(&path);
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("无法创建目标目录: {e}"))?;
-    }
-    let file_name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("project.sb3");
-    let tmp = target.with_file_name(format!(".{file_name}.gandi3-tmp-{}", std::process::id()));
-    fs::write(&tmp, &bytes).map_err(|e| format!("写入临时文件失败: {e}"))?;
-    if let Err(err) = fs::rename(&tmp, &target) {
-        let _ = fs::remove_file(&tmp);
-        fs::write(&target, &bytes).map_err(|e| format!("写入文件失败 ({err}): {e}"))?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
 fn cli_get_status() -> cli::CliStatus {
     cli::get_status()
 }
@@ -701,7 +683,9 @@ pub fn run() {
             projects_sync_collab_rooms,
             clipboard::read_clipboard_text,
             read_project_file,
-            write_file_atomic,
+            file_save::begin_save,
+            file_save::append_save,
+            file_save::finish_save,
             cli_get_status,
             cli_connect_desktop,
             cli_revoke_desktop,

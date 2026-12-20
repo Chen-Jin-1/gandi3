@@ -5,6 +5,7 @@
  *  - Electron 跨平台目标：由 Tauri Rust 后端带缓存与 SHA-256 校验下载官方 Electron 运行时后组装；
  *  - Gandi 3 运行时：由本仓库构建并随桌面端静态资源离线分发（/packager-runtime/）。
  */
+import {writeFileAtomic} from './writeFileAtomic';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {save as saveDialog} from '@tauri-apps/plugin-dialog';
@@ -419,10 +420,7 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
                 return {canceled: true};
             }
 
-            await invoke('write_file_atomic', {
-                path: chosen,
-                bytes: Array.from(artifact.data)
-            });
+            await writeFileAtomic(chosen, artifact.data);
             emit({
                 step: 'save',
                 completed: 1,
