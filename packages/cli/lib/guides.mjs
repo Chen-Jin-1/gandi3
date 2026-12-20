@@ -5,6 +5,8 @@ import {nativeGuides} from './native-guides.mjs';
 import {developmentGuides} from './development-guides.mjs';
 import {gameGuide} from './game-guide.mjs';
 export const guides = {
+    'addon-upload': `No DevKit required. Enable Developer mode in Settings > CLI, run gandi up and use gandi addon upload ./demo.js --type extension (or --type plugin). The user approves the first upload. Repeat the command to replace the code, or add --watch for automatic updates. Self-contained JS/MJS only: export default an extension class with getInfo() or a plugin object with id and setup(ctx); Scratch.extensions.register is also supported. Use the returned id for gandi addon test ID, logs ID, capture ID --output panel.png or unload ID. Do not upload credentials.`,
+    addon: `Without DevKit, see gandi guide addon-upload: gandi addon upload demo.js --type extension (or plugin) [--watch]. With a DevKit template: npm install, npm test, npm run dev. Ask the human to enable Settings > CLI > developer mode and check the terminal Session before trusting the local module. gandi up requires separate human device authorization. Use gandi addon list, then gandi addon inspect ID and gandi addon logs ID after each save. Compare revision to loadedRevision. If hot updates are off, gandi addon reload ID. Run gandi addon validate ID for registration, gandi addon test ID for exported tests, gandi extension-blocks ID --source runtime for live metadata, gandi addon capture ID --output panel.png for the first plugin panel. Verify a test project with gandi run --frames 120 and gandi view --output stage.png. For templates finish with npm run build. Development code is not embedded in the SB3.`,
     ...projectGuides,
     ...dslGuides,
     ...nativeGuides,
@@ -28,6 +30,8 @@ Use gandi --help for the command index. Errors are structured JSON on stderr and
  * an agent that has never seen Gandi picks a guide by the task in front of it, not by guessing topic names.
  */
 export const guideIndex = [
+    ['addon-upload', 'Upload or watch a standalone local extension or plugin without DevKit'],
+    ['addon', 'Build, hot reload, test and capture local extensions and editor plugins with Gandi DevKit'],
     ['game', 'building a whole game from nothing: the folder, art, tile map, player physics, camera, light, sound, testing (start here)'],
     ['development', 'planning a game or any substantial feature (read first: what a well-built Gandi project looks like)'],
     ['project', 'creating sprites, pages, costumes; where files live; deleting things; a complete first script'],

@@ -1,5 +1,7 @@
 /* 本机 MCP：设置页里那一块，和顶栏上连着时的小标记 */
 .local-mcp { scroll-margin-top: 12px; }
+.addon-label { min-width:0; overflow-wrap:anywhere; }
+.addon-label .local-mcp-error { color:var(--g-danger); white-space:pre-wrap; }
 .local-mcp-state { display:inline-flex; align-items:center; gap:8px; }
 .local-mcp-state i, .local-mcp-mark i { width:7px; height:7px; border-radius:50%; background:var(--g-line-strong); flex-shrink:0; }
 .local-mcp-state.is-paired i, .local-mcp-mark i { background:#30a46c; }

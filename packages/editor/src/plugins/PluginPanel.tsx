@@ -1,5 +1,5 @@
-import React, {useEffect, useRef} from 'react';
-import {getPanel} from './registry';
+import React, {useEffect, useRef, useSyncExternalStore} from 'react';
+import {getPanel, onRegistryChanged} from './registry';
 import {t} from '@/i18n';
 
 /**
@@ -10,10 +10,10 @@ import {t} from '@/i18n';
  */
 const PluginPanel: React.FC<{panelId: string}> = ({panelId}) => {
     const host = useRef<HTMLDivElement>(null);
+    const def = useSyncExternalStore(onRegistryChanged, () => getPanel(panelId));
 
     useEffect(() => {
         const el = host.current;
-        const def = getPanel(panelId);
         if (!el || !def) {
             return;
         }
@@ -34,9 +34,8 @@ const PluginPanel: React.FC<{panelId: string}> = ({panelId}) => {
             }
             el.replaceChildren();
         };
-    }, [panelId]);
+    }, [panelId, def]);
 
-    const def = getPanel(panelId);
     if (!def) {
         /*
          * 面板还在布局里，插件却已经不在了。

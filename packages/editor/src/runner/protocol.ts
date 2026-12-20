@@ -14,7 +14,7 @@ export interface RunnerProjectOptions {
 }
 
 export type RunnerRequest =
-    | {op: 'load'; sb3: ArrayBuffer; options?: RunnerProjectOptions}
+    | {op: 'load'; sb3: ArrayBuffer; options?: RunnerProjectOptions; addon?: import('@/agent/addonSession').RunnerAddon}
     | {op: 'logs'; query: LogQuery}
     | {op: 'run'; options: RunOptions}
     | {op: 'state'; query: StateQuery}

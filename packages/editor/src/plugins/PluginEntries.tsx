@@ -8,6 +8,7 @@ import {mountEngineHook} from '@/engine/hook';
 import {engine} from '@/vm/engine';
 import {hookRuntime} from '@/engine/objects';
 import {mountExtensionHost} from '@/extensions/hostEvents';
+import {startAddonDev} from '@/agent/addonDev';
 import {mountUndoNotice} from '@/blocks/undoNotice';
 import {bindPluginHost, notifyPluginLayout} from './host';
 
@@ -109,6 +110,7 @@ const PluginEntries: React.FC = () => {
 
     // 插件仓库的调试台靠它把正在写的插件送进来，见 loader 里的说明。
     useEffect(() => installDevBridge(), []);
+    useEffect(startAddonDev, []);
 
     useEffect(() => {
         const el = strip.current;

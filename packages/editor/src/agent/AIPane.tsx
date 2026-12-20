@@ -6,6 +6,7 @@ import {setSetting, useSettings} from '@/settings';
 import {Row, Toggle} from '@/ui/SettingsControls';
 import {disconnectLocalMcp, authorizeLocalDevice, revokeLocalDevice, resumeLocalMcp, useLocalMcp, type LocalMcpPhase} from './localMcp';
 import './aiSettings.css';
+import {address, disconnectAddon, refresh, setAddonOption, trustAddon, useAddonDev} from './addonDev';
 
 const DOCS = 'https://gandi.kuke.ink/docs/local-mcp';
 
@@ -172,12 +173,63 @@ const CliActivitySettings: React.FC = () => {
     );
 };
 
+const AddonSettings: React.FC = () => {
+    const s = useAddonDev();
+    const m = s.found;
+    const [templates, showTemplates] = useState(false);
+    const ready = s.trusted && !!m && s.loadedRevision === m.revision;
+    return <>
+        <div className="settings-group">{t('扩展与插件开发')}</div>
+        <Row label={t('开发者模式')} hint={t('自动发现本机开发服务，加载已信任的扩展和插件。')}>
+            <Toggle on={s.enabled} onChange={value => setAddonOption('enabled', value)} />
+        </Row>
+        {s.enabled && <>
+            <Row label={t('热更新')} hint={s.filename ? t('使用 --watch 时，保存后自动加载 CLI 上传的新版本。') : t('保存代码后自动重新加载，保留当前作品。')}>
+                <Toggle on={s.hot} onChange={value => setAddonOption('hot', value)} />
+            </Row>
+            <div className="settings-row">
+                <div className="settings-label addon-label">
+                    <span className={`local-mcp-state is-${s.error ? 'error' : ready ? 'paired' : 'waiting'}`}>
+                        <i />{m?.name ?? (s.paused ? t('已断开') : t('等待本地服务'))}
+                    </span>
+                    {!m ? <span className="settings-hint">{t('运行 npm run dev，或通过 gandi addon upload 直接调试 JS 文件。')}</span> : <>
+                        <span className="settings-hint">{m.types.map(k => k === 'extension' ? t('积木扩展') : t('编辑器插件')).join(' + ')}
+                            {' · '}{s.filename ? `CLI · ${s.filename}` : address}{' · '}{ready ? (s.blocks === undefined ? t('已加载') : t('已加载 {n} 个积木', {n:s.blocks})) :
+                                s.trusted ? t('等待更新') : `Session: ${m.key.slice(-16)}`}</span>
+                        {!s.trusted && <span className="settings-hint">{t('请核对终端中的 Session。此服务的代码将以编辑器权限运行。')}</span>}
+                        {s.error && <span role="alert" className="settings-hint local-mcp-error">{s.error}</span>}
+                    </>}
+                </div>
+                <div className="settings-control">
+                    {s.paused ? <button className="settings-button" onClick={() => disconnectAddon(false)}>{t('重新连接')}</button> :
+                        !m ? <button className="settings-button" onClick={() => showTemplates(!templates)}>{t('开发指南')}</button> : <>
+                            {s.trusted ? <button className="settings-button is-quiet" disabled={s.busy} onClick={() => void refresh(true)}>{t('重新加载')}</button> :
+                                <button className="settings-button" onClick={() => trustAddon(m)}>{t('信任并加载')}</button>}
+                            <button className="settings-button is-quiet" onClick={() => disconnectAddon()}>{t('断开')}</button>
+                        </>}
+                </div>
+            </div>
+            {templates && !m && <div className="settings-row"><div className="settings-label local-mcp-steps">
+                {t('直接调试本地文件（无需模板）')}
+                <Command text="gandi up" />
+                <Command text="gandi addon upload demo.js --type extension --watch" />
+                <Command text="gandi addon upload demo.js --type plugin --watch" />
+                {t('从模板创建')}
+                <Command text="git clone https://github.com/kukemc/gandi3-devkit.git" />
+                <Command text="node gandi3-devkit/create.mjs my-addon" />
+                <Command text="cd my-addon" /><Command text="npm install" /><Command text="npm run dev" />
+            </div></div>}
+        </>}
+    </>;
+};
+
 /** 设置里的「CLI」页：本机 CLI 的连接与授权，以及 CLI 操作时编辑器里的提示。 */
 const AIPane: React.FC = () => {
     const [anchor] = useState(takeSettingsAnchor);
     return (
         <>
             <LocalMcpSettings focus={anchor === 'mcp'} />
+            <AddonSettings />
             <CliActivitySettings />
         </>
     );

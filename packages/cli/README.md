@@ -1,5 +1,43 @@
 # Gandi CLI
 
+## Debug one local file without DevKit
+
+Enable **Settings → CLI → Developer mode** on a compatible editor and bind it with `gandi up`. No development server, checkout or package installation beyond the CLI is needed. The human confirms the first upload in the editor. The file and subsequent updates run with editor access for this debugging session.
+
+```sh
+gandi addon upload ./double.js --type extension --watch
+# In another terminal, use the ID returned by upload:
+gandi addon inspect doubleDemo
+gandi addon test doubleDemo
+gandi addon unload doubleDemo
+```
+
+Example `double.js`:
+
+```js
+export default class Double {
+    getInfo() {
+        return {id: 'doubleDemo', name: 'Double', blocks: [{opcode:'twice', blockType:'reporter',
+            text:'double [N]', arguments:{N:{type:'number',defaultValue:21}}}]};
+    }
+    twice({N}) { return Number(N) * 2; }
+}
+```
+
+`Scratch.extensions.register(instance)` also works. For a plugin use `gandi addon upload ./hello.plugin.js`:
+
+```js
+export default {
+    id:'helloDemo', name:'Hello',
+    setup(ctx) {
+        ctx.registerPanel('main','Hello',host => { host.textContent = 'Hello Gandi'; });
+        ctx.registerEntry({id:'hello', label:'Hello', onClick:() => ctx.openPanel('main',true)});
+    }
+};
+```
+
+`gandi addon capture helloDemo --output panel.png` renders the first plugin panel. Use a single self-contained UTF-8 `.js` or `.mjs` file (up to 4 MiB); bundle TypeScript and relative imports first. `.extension.js` and `.plugin.js` infer the type. Without `--watch`, repeat `upload` after edits. With `--watch`, Ctrl+C stops watching; if hot reload is off, `gandi addon reload ID` applies the latest pending upload. `reload` alone never reads a local file. One module or DevKit project is active at a time. Unload before switching. Source is held in the current editor session, not embedded in the saved project.
+
 `@kukemc/gandi-cli` is an installable **local** Agent interface to the current Gandi 3 editor, not a second project implementation. Run the CLI on the user's computer and open the online editor at https://gandi.kuke.ink/editor/ (or an editor on a site added with `GANDI_CLI_TRUSTED_SITES`) in a browser on that computer; no local editor build is needed. The CLI calls the existing browser-side virtual-file system, schema/DSL compiler, permission checks, background runner, and collaboration sync. A local development editor is also supported. The first public npm release is `@kukemc/gandi-cli@0.1.0` (MIT). GitHub repository visibility is independent of the public npm package; no editor source/build is required.
 
 ```sh
