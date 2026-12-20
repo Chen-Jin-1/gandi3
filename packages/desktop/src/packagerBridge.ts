@@ -6,6 +6,7 @@
  *  - Gandi 3 运行时：由本仓库构建并随桌面端静态资源离线分发（/packager-runtime/）。
  */
 import {writeFileAtomic} from './writeFileAtomic';
+import {saveNativeOutput} from './saveNativeOutput';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {open, save as saveDialog} from '@tauri-apps/plugin-dialog';
@@ -532,16 +533,19 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
             const defaultFilename = output?.filename ?? (ext === 'ipa' ? artifact.filename : `${safeBaseName(settings.app.windowTitle || title)}.${ext}`);
             emit({step: 'save', label: t('保存到本地'), completed: 0, total: 1, log: t('请选择保存位置…')});
 
-            const chosen = await saveDialog({defaultPath: defaultFilename, filters: [SAVE_FILTERS[ext]]});
-            checkAbort(signal);
+            const options = {defaultPath: defaultFilename, filters: [SAVE_FILTERS[ext]]};
+            let chosen: string | null;
             if (output) {
+                chosen = await saveNativeOutput(output.outputToken, options, signal);
                 native.output = null;
-                await invoke('packager_native_take', {token: output.outputToken, dest: chosen || null});
+            } else {
+                chosen = await saveDialog(options);
+                checkAbort(signal);
+                if (chosen) await writeFileAtomic(chosen, artifact.data);
             }
             if (!chosen) {
                 return {canceled: true};
             }
-            if (!output) await writeFileAtomic(chosen, artifact.data);
             emit({
                 step: 'save',
                 completed: 1,
@@ -560,8 +564,8 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
             unlistenDownload();
             unlistenNative?.();
             signal.removeEventListener('abort', cancelNative);
-            if (native.output) {
-                void invoke('packager_native_take', {token: native.output.outputToken, dest: null}).catch(() => undefined);
+            if (native.output && signal.aborted) {
+                await invoke('packager_native_take', {token: native.output.outputToken, dest: null}).catch(() => undefined);
             }
             if (isNative) void refreshNativeAvailability();
         }

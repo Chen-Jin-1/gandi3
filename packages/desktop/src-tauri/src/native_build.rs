@@ -502,28 +502,32 @@ pub fn packager_native_cancel(app: AppHandle, build_id: String) {
 
 /// 把构建产物移到用户选的位置；dest 为空表示用户取消了保存，直接删掉。
 #[tauri::command]
-pub fn packager_native_take(app: AppHandle, token: String, dest: Option<String>) -> Result<(), String> {
-    let path = app
-        .state::<NativeBuilds>()
-        .outputs
-        .lock()
-        .unwrap()
-        .remove(&token)
-        .ok_or("构建产物已经不在了，请重新打包")?;
+pub async fn packager_native_take(app: AppHandle, token: String, dest: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        take_output(&app.state::<NativeBuilds>(), &token, dest.as_deref().map(Path::new))
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn take_output(builds: &NativeBuilds, token: &str, dest: Option<&Path>) -> Result<(), String> {
+    let mut outputs = builds.outputs.lock().unwrap();
+    let path = outputs.get(token).ok_or("构建产物已经不在了，请重新打包")?;
     // Stage on the destination volume so a failed cross-volume copy leaves the old file intact.
-    let result = dest.map_or(Ok(()), |dest| -> std::io::Result<()> {
-        let dest = PathBuf::from(dest);
+    dest.map_or(Ok(()), |dest| -> std::io::Result<()> {
         let parent = dest.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
         fs::create_dir_all(parent)?;
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-        std::io::copy(&mut fs::File::open(&path)?, tmp.as_file_mut())?;
+        std::io::copy(&mut fs::File::open(path)?, tmp.as_file_mut())?;
+        tmp.as_file().sync_all()?;
         tmp.persist(dest)?;
         Ok(())
-    }).map_err(|e| format!("保存失败: {e}"));
+    }).map_err(|e| format!("保存失败: {e}"))?;
+    // Only a committed save or explicit cancellation consumes the token.
+    let path = outputs.remove(token).unwrap();
+    drop(outputs);
     if let Some(dir) = path.parent() {
         let _ = fs::remove_dir_all(dir);
     }
-    result
+    Ok(())
 }
 
 fn output_dir() -> Result<PathBuf, String> {
@@ -1055,6 +1059,36 @@ fn build_android(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_save_can_retry_or_cancel() {
+        let builds = NativeBuilds::default();
+        let root = tempfile::tempdir().unwrap();
+        let blocked = root.path().join("existing-directory");
+        fs::create_dir(&blocked).unwrap();
+        for (token, name) in [("retry", "demo.apk"), ("cancel", "demo.exe")] {
+            let dir = root.path().join(token);
+            fs::create_dir(&dir).unwrap();
+            let source = dir.join(name);
+            fs::write(&source, b"original build").unwrap();
+            builds.outputs.lock().unwrap().insert(token.into(), source.clone());
+
+            // Persist cannot replace a directory, even with administrator privileges.
+            assert!(take_output(&builds, token, Some(&blocked)).is_err());
+            assert!(blocked.is_dir());
+            assert_eq!(fs::read(&source).unwrap(), b"original build");
+            let target = root.path().join(name);
+            let retry = token == "retry";
+            take_output(&builds, token, retry.then_some(target.as_path())).unwrap();
+            if retry {
+                assert_eq!(fs::read(target).unwrap(), b"original build");
+            } else {
+                assert!(!target.exists());
+            }
+            assert!(!dir.exists());
+            assert!(!builds.outputs.lock().unwrap().contains_key(token));
+        }
+    }
 
     #[cfg(windows)]
     #[test]
