@@ -1,6 +1,6 @@
 [package]
 name = "gandi3-setup"
-version = "0.1.2"
+version = "0.1.3"
 description = "Gandi 3 Desktop installer"
 authors = ["KukeMC"]
 license = "MIT"
