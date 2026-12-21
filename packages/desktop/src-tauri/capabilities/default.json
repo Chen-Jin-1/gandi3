@@ -17,7 +17,9 @@
     "core:window:allow-unminimize",
     "core:window:allow-set-focus",
     "dialog:allow-open",
+    "fs:allow-read-file",
     "dialog:allow-save",
+    "dialog:allow-message",
     "opener:default"
   ]
 }

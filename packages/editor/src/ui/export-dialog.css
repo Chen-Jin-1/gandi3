@@ -48,6 +48,16 @@
     color: var(--g-accent);
 }
 
+/* 这台电脑打不了的格式（缺编译工具）：置灰，说明里换成原因 */
+.export-format.is-unavailable {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.export-format.is-unavailable > span:last-child {
+    color: var(--g-danger, #fa594c);
+}
+
 .export-intros {
     display: grid;
     grid-template-columns: 1fr 1fr;

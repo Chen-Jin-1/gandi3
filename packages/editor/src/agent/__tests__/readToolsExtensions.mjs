@@ -68,7 +68,7 @@ const stubs = {
     './view': 'export const setRigViewer=()=>{};' + unused('viewFile') + unused('viewRig') +
         unused('stageCaptureCapabilities') + unused('stageCaptureDescription'),
     './rigFiles': 'export const rigSources=()=>[];export const rigOverlayOf=()=>null;' + unused('createRigFile'),
-    '@/restore/store': unused('listRestorePoints') + unused('prepareRestore') +
+    '@/restore/store': unused('deleteRestorePoints') + unused('listRestorePoints') + unused('prepareRestore') +
         unused('listRestoreOperations') + unused('saveRestorePoint'),
     '@/trash/bin': 'export const rememberAsset=()=>{}; export const rememberSprite=async()=>false;',
     '@/scenes/scenes': 'export const blankStage=()=>({});',
@@ -86,7 +86,7 @@ const reset = () => {
 };
 try {
     const {outputFiles} = await build({
-        stdin: {contents: "export {readTool} from './src/agent/tools.tsx'; export {readInstalledExtensions} from './src/agent/readExtensionsHost.ts';",
+        stdin: {contents: "export {readTool,callTool} from './src/agent/tools.tsx'; export {bindAddonCommand} from './src/agent/addonSession.ts'; export {readInstalledExtensions} from './src/agent/readExtensionsHost.ts';",
             resolveDir: root},
         bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent', jsx: 'automatic',
         plugins: [{name: 'read-tools-fixtures', setup(b) {
@@ -98,6 +98,20 @@ try {
     let passed = 0;
     const test = async (label, run) => {reset(); await run(); passed++; console.log(`PASS ${label}`);};
     const read = ref => api.readTool('read_file', {ref});
+
+    await test('DevKit requires both device authorization and project edit permission', async () => {
+        let calls = 0;
+        api.bindAddonCommand(async (action, id) => { calls++; return {action, id}; });
+        const args = {action:'test', id:'demo'};
+        await assert.rejects(api.callTool('dev_addon', args), {code:'E_APPROVAL'});
+        fixture.device = true;
+        fixture.collab.room = 'restricted';
+        await assert.rejects(api.callTool('dev_addon', args), {code:'E_PERM'});
+        assert.equal(calls, 0);
+        fixture.collab.room = null;
+        assert.deepEqual(await api.callTool('dev_addon', args), args);
+        assert.equal(calls, 1);
+    });
 
     await test('unauthorised device: the user is asked; declining degrades the page and installs nothing (not an always-true approve)', async () => {
         fixture.answer = false;

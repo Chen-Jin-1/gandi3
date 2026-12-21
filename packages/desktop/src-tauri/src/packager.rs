@@ -88,7 +88,7 @@ pub async fn packager_ensure_component(
     url: String,
     filename: String,
     sha256: String,
-) -> Result<Vec<u8>, String> {
+) -> Result<tauri::ipc::Response, String> {
     validate_filename(&filename)?;
     let expected = validate_sha256(&sha256)?;
     if !url.starts_with("https://") {
@@ -114,7 +114,7 @@ pub async fn packager_ensure_component(
                             cached: true,
                         },
                     );
-                    return Ok(bytes);
+                    return Ok(tauri::ipc::Response::new(bytes));
                 }
             }
             let _ = fs::remove_file(&target);
@@ -207,7 +207,7 @@ pub async fn packager_ensure_component(
             },
         );
 
-        fs::read(&target).map_err(|e| format!("读取已下载组件失败: {e}"))
+        fs::read(&target).map(tauri::ipc::Response::new).map_err(|e| format!("读取已下载组件失败: {e}"))
     })
     .await
     .map_err(|e| format!("组件下载任务异常中止: {e}"))?

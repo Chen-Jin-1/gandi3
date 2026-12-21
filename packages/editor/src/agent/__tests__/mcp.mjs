@@ -24,10 +24,10 @@ try {
     const names = (await client.listTools()).tools.map(tool => tool.name);
     assert.deepEqual(names.sort(), ['add_extension', 'apply_patch', 'arrange', 'assert', 'begin_turn', 'bind_project', 'changes_since', 'check',
         'get_blocks_help', 'get_guide', 'get_overview', 'get_project_settings', 'set_project_settings', 'list_extensions', 'list_files', 'list_restore_points', 'list_scenes', 'list_turns', 'lookup_extension',
-        'cancel_operation', 'export_project', 'find_files', 'operation_status', 'search_files', 'get_extension_blocks', 'list_extension_sources',
+        'cancel_operation', 'delete_restore_points', 'dev_addon', 'export_project', 'find_files', 'operation_status', 'search_files', 'get_extension_blocks', 'list_extension_sources',
         'preview_edit', 'edit_file', 'validate_test_suite', 'run_test_suite',
         'project_outline', 'read_file', 'read_logs', 'read_state', 'restore', 'run', 'run_sandbox_js', 'runner_close',
-        'runner_reload', 'runner_status', 'save_restore_point', 'scene_edit', 'scene_runtime', 'undo_turn', 'view', 'write_file'].sort());
+        'runner_reload', 'runner_status', 'save_restore_point', 'scene_edit', 'scene_runtime', 'undo_turn', 'view', 'write_file', 'write_files'].sort());
     // 运行调试那几个都能选在哪跑：后台舞台（默认）或编辑器舞台
     const tools = (await client.listTools()).tools;
     for (const name of ['run', 'read_state', 'assert', 'view']) {

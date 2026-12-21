@@ -70,7 +70,21 @@ test('CLI strict flags, runtime discovery, UTF-8 stdin and consistent project bi
         });
         assert.equal((await run('run')).result.error.code, 'E_NOT_BOUND');
         assert.equal((await run('call', 'run')).result.error.code, 'E_NOT_BOUND');
+        assert.equal((await run('addon', 'reload', 'demo')).result.error.code, 'E_NOT_BOUND');
         assert.equal((await run('bind')).result.bound, true);
+        assert.deepEqual((await run('addon', 'inspect', 'demo')).result, {action:'inspect', id:'demo'});
+        assert.equal(incoming.at(-1).method, 'dev_addon');
+        assert.equal((await run('addon', 'trust', 'demo')).result.error.code, 'E_ARGS');
+        const pluginFile = path.join(home, '中文 demo.plugin.js');
+        const pluginCode = 'export default {id:"demo", name:"测试", setup(ctx){}};';
+        fs.writeFileSync(pluginFile, pluginCode);
+        assert.deepEqual((await run('addon', 'upload', pluginFile)).result,
+            {action:'upload', kind:'plugin', filename:path.basename(pluginFile), source:pluginCode, watched:false});
+        assert.equal(incoming.at(-1).method, 'dev_addon');
+        assert.equal((await run('addon', 'upload', pluginFile, '--type', 'unknown')).result.error.code, 'E_ARGS');
+        assert.equal((await run('addon', 'upload', 'demo.ts', '--type', 'extension')).result.error.code, 'E_ARGS');
+        assert.equal((await run('addon', 'list', '--watch')).result.error.code, 'E_ARGS');
+        assert.deepEqual((await run('addon', 'unload', 'demo')).result, {action:'unload',id:'demo'});
         assert.equal((await run('files', '--kind', 'blocks')).result[0].kind, 'blocks');
         // rig files hidden: stdout stays the plain array, the hidden count goes to stderr; --include-rig maps to includeRig
         const hidden = await run('files', '--kind', 'sprite');

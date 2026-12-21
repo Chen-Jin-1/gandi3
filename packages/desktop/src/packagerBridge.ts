@@ -6,10 +6,13 @@
  *  - Gandi 3 运行时：由本仓库构建并随桌面端静态资源离线分发（/packager-runtime/）。
  */
 import {writeFileAtomic} from './writeFileAtomic';
+import {saveNativeOutput} from './saveNativeOutput';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
-import {save as saveDialog} from '@tauri-apps/plugin-dialog';
+import {open, save as saveDialog} from '@tauri-apps/plugin-dialog';
+import {readFile} from '@tauri-apps/plugin-fs';
 import type {HostBuildEvent, HostExport, HostExportFormat} from '@/client/mode';
+import type {NativeBuildRequest} from '@gandi-packager/core';
 import type {ExportSettings} from '@/client/exportSettings';
 import {extensionServiceURLs} from '@/config/site';
 import {createOfficialExtensionServicePlugin} from './packagerRuntime/officialExtensionServicePlugin';
@@ -20,6 +23,10 @@ const FORMATS: HostExportFormat[] = [
     {value: 'html', label: tm('独立 HTML 单文件'), hint: tm('所有资源内嵌为单个 .html，浏览器直接打开即可运行')},
     {value: 'zip', label: tm('网页压缩包 (ZIP)'), hint: tm('适合上传到静态网站或本地服务器运行')},
     {value: 'zip-one-asset', label: tm('单资源包网页 (ZIP)'), hint: tm('站点结构更紧凑，适合离线分发与嵌入')},
+    {value: 'webview2-win64', label: tm('Windows 应用 (WebView2)'), hint: tm('单个 .exe，用系统自带的 WebView2 运行，比 Electron 小得多'), pages: ['desktop']},
+    {value: 'wkwebview-mac', label: tm('macOS 应用 (WKWebView)'), hint: tm('导出时选择可信的 Gandi Packager 通用壳 ZIP，适用于 macOS 13 及以上'), pages: ['desktop']},
+    {value: 'ios-ipa', label: tm('iOS 应用 (未签名 IPA)'), hint: tm('适用于 iOS 15 及以上，安装前需自行签名'), pages: ['ios']},
+    {value: 'android-apk', label: tm('安卓应用 (APK)'), hint: tm('每次使用新签名，更新前需卸载旧版，可能丢失本地存档'), pages: ['android']},
     {value: 'electron-win64', label: tm('Windows 64 位应用 (Electron)'), hint: tm('适用于 64 位 Windows（x64）的独立桌面包'), pages: ['desktop']},
     {value: 'electron-win32', label: tm('Windows 32 位应用 (Electron)'), hint: tm('适用于 32 位 Windows（ia32）的独立桌面包'), pages: ['desktop']},
     {value: 'electron-win-arm', label: tm('Windows ARM64 应用 (Electron)'), hint: tm('适用于 Windows ARM64 的独立桌面包'), pages: ['desktop']},
@@ -95,8 +102,56 @@ const checkAbort = (signal: AbortSignal): void => {
 
 const formatMB = (bytes: number): string => `${(bytes / 1048576).toFixed(1)} MB`;
 
+/*
+ * WebView2 / 安卓要调本机的 csc.exe、Gradle，由 Rust 后端完成（src-tauri/src/native_build.rs，不需要 Node）。
+ * 打包器在网页侧准备好站点，通过 createWebView2Target / createAndroidTarget 的 build 回调交给后端。
+ * 工具链在不在由后端检测；不在就把格式卡片置灰并写明缺什么。
+ */
+const NATIVE_TARGETS = new Set(['webview2-win64', 'android-apk']);
+const TOOLCHAIN_MESSAGES: Record<string, string> = {
+    jdk: tm('请安装 JDK 17 或以上，并设置 JAVA_HOME'),
+    sdk: tm('请安装 Android SDK，并设置 ANDROID_HOME'),
+    android35: tm('请安装 Android SDK 35 平台'),
+    apksigner: tm('缺少 apksigner，请安装 Android Build Tools 35.0.1'),
+    gradle: tm('请安装 Gradle 8.8，并将 GANDI_GRADLE 指向可执行文件'),
+    windows: tm('WebView2 程序只能在 Windows 上打包'),
+    csc: tm('缺少 .NET Framework 4 的 C# 编译器（csc.exe）')
+};
+let nativeUnavailable: Record<string, string> = {};
+const refreshNativeAvailability = async (): Promise<void> => {
+    try {
+        const list = await invoke<Array<{target: string; available: boolean; reason?: string | null}>>('packager_native_availability');
+        nativeUnavailable = Object.fromEntries(list.filter(i => !i.available).map(i =>
+            [i.target, TOOLCHAIN_MESSAGES[i.reason ?? ''] ?? tm('这台电脑不能打包这个格式')]));
+    } catch {
+        nativeUnavailable = {};
+    }
+};
+void refreshNativeAvailability();
+
+const toBase64 = (bytes: Uint8Array): string => {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
+    }
+    return btoa(binary);
+};
+
+const SAVE_FILTERS: Record<string, {name: string; extensions: string[]}> = {
+    html: {name: 'HTML Application', extensions: ['html']},
+    zip: {name: 'ZIP Archive', extensions: ['zip']},
+    exe: {name: 'Windows Application', extensions: ['exe']},
+    ipa: {name: 'Unsigned iOS Application', extensions: ['ipa']},
+    apk: {name: 'Android Package', extensions: ['apk']}
+};
+
+interface NativeOutput {filename: string; outputToken: string; bytes: number; warnings: string[]}
+
 export const createDesktopPackager = (getProjectKey: () => string): HostExport => ({
-    formats: FORMATS,
+    // 每次打开导出对话框都读一次：工具链状态在启动时和每次原生打包后检测。
+    get formats() {
+        return FORMATS.map(f => (nativeUnavailable[f.value] ? {...f, unavailable: t(nativeUnavailable[f.value])} : f));
+    },
     // 预编译发布：@gandi-packager 1.0.1 起由本地构建的运行时自带的 compiler-tool.js 完成（见 scripts/build-packager-runtime.mjs）。
     unsupported: ['protectSource'],
     hidden: ['includeCCWAPI'],
@@ -119,6 +174,11 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
         const settings = rawSettings as ExportSettings;
         const target = settings.target || 'html';
         const isElectron = target.startsWith('electron-');
+        const isNative = NATIVE_TARGETS.has(target);
+        if (isNative && nativeUnavailable[target]) {
+            throw new Error(t(nativeUnavailable[target]));
+        }
+        const nativeLabel = target === 'android-apk' ? t('编译安卓应用') : t('编译 WebView2 程序');
         const precompile = settings.compiler.enabled && settings.compiler.precompile;
         const emit = (event: HostBuildEvent): void => {
             onEvent?.(event);
@@ -139,6 +199,7 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
                 ...(settings.bakeCostumes ? [{step: 'costumes', label: t('预烘焙造型'), weight: 3}] : []),
                 ...(precompile ? [{step: 'precompile', label: t('预编译积木'), weight: 4}] : []),
                 ...(isElectron ? [{step: 'desktop-download', label: t('准备 Electron 运行时'), weight: 5}] : []),
+                ...(isNative ? [{step: 'native', label: nativeLabel, weight: target === 'android-apk' ? 12 : 4}] : []),
                 {step: 'export', label: t('生成最终产物'), weight: 4},
                 {step: 'save', label: t('保存到本地'), weight: 1}
             ]
@@ -151,7 +212,12 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
             createPackager,
             runtimeFromURL,
             electronDistributions,
-            createElectronTarget
+            createElectronTarget,
+            createWKWebViewTarget,
+            wkwebviewShellFromZIP,
+            createWebView2Target,
+            createAndroidTarget,
+            defaultAndroidPackageName
         } = await import('@gandi-packager/core');
 
         checkAbort(signal);
@@ -179,8 +245,37 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
             ? installOfficialExtensionServiceResponder(precompileExtensionServices)
             : () => {};
 
+        const buildId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        let unlistenNative: (() => void) | undefined;
+        const cancelNative = (): void => {
+            void invoke('packager_native_cancel', {buildId});
+        };
+        const native: {output: NativeOutput | null} = {output: null};
+
         try {
             const targets = [];
+            const desktop = {
+                packageName: settings.app.packageName,
+                version: settings.app.version,
+                windowMode: settings.app.windowMode,
+                windowControls: settings.app.windowControls,
+                escapeBehavior: settings.app.escapeBehavior
+            };
+            // The ASCII download name collapses unrelated non-Latin titles. Use the
+            // same stable, unmodified key as the per-project settings instead.
+            const projectKey = getProjectKey();
+            const mobileId = () => defaultAndroidPackageName(projectKey === 'untitled' ? title : projectKey);
+            if (target === 'ios-ipa') {
+                const {createIOSTarget} = await import('./ios/target');
+                targets.push(createIOSTarget(desktop, {...settings.ios,
+                    bundleIdentifier: settings.ios.bundleIdentifier || await mobileId()}));
+            }
+            if (target === 'wkwebview-mac') {
+                const path = await open({title: t('选择可信的 WKWebView 通用壳 ZIP'), filters: [SAVE_FILTERS.zip]});
+                if (!path) return {canceled: true};
+                const shell = await wkwebviewShellFromZIP(await readFile(path), {signal});
+                targets.push(createWKWebViewTarget({settings: desktop, loadShell: async () => shell}));
+            }
             if (isElectron) {
                 const distribution = electronDistributions.find(d => d.id === target);
                 if (!distribution) {
@@ -188,13 +283,7 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
                 }
                 targets.push(createElectronTarget({
                     distribution,
-                    settings: {
-                        packageName: settings.app.packageName,
-                        version: settings.app.version,
-                        windowMode: settings.app.windowMode,
-                        windowControls: settings.app.windowControls,
-                        escapeBehavior: settings.app.escapeBehavior
-                    },
+                    settings: desktop,
                     fetchBinary: async (dist, ctx) => {
                         checkAbort(ctx.signal ?? signal);
                         const filename = `electron-v${dist.version}-${dist.platform}-${dist.architecture}.zip`;
@@ -205,7 +294,7 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
                             total: 1,
                             log: `${t('检查组件：')}${filename}`
                         });
-                        const rawBytes = await invoke<number[]>('packager_ensure_component', {
+                        const rawBytes = await invoke<ArrayBuffer>('packager_ensure_component', {
                             id: dist.id,
                             url: dist.url,
                             filename,
@@ -214,14 +303,49 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
                         checkAbort(ctx.signal ?? signal);
                         emit({
                             step: 'desktop-download',
-                            completed: rawBytes.length,
-                            total: rawBytes.length,
+                            completed: rawBytes.byteLength,
+                            total: rawBytes.byteLength,
                             done: true,
-                            log: `${filename} ${t('校验通过')}（${formatMB(rawBytes.length)}）`
+                            log: `${filename} ${t('校验通过')}（${formatMB(rawBytes.byteLength)}）`
                         });
                         return new Uint8Array(rawBytes);
                     }
                 }));
+            }
+
+            if (isNative) {
+                unlistenNative = await listen<{buildId: string; line: string}>('gandi://packager-native-log', event => {
+                    if (event.payload?.buildId === buildId) emit({log: event.payload.line});
+                });
+                signal.addEventListener('abort', cancelNative);
+                const nativeOptions = {
+                    desktop,
+                    android: target === 'android-apk' ? {...settings.android,
+                        packageName: settings.android.packageName || await mobileId()} : undefined,
+                    // 后端把产物留在临时目录，这里只回一个占位字节给打包器做格式检查；保存时再把真文件移过去。
+                    build: async (request: NativeBuildRequest) => {
+                        checkAbort(signal);
+                        emit({
+                            step: 'native',
+                            label: nativeLabel,
+                            completed: 0,
+                            total: 1,
+                            log: `${t('站点已准备：')}${formatMB(request.site.byteLength)}`
+                        });
+                        const output = await invoke<NativeOutput>('packager_native_build', {
+                            buildId,
+                            request: {
+                                ...request,
+                                site: toBase64(request.site),
+                                ...(request.icon ? {icon: {data: toBase64(request.icon.data), mediaType: request.icon.mediaType}} : {})
+                            }
+                        });
+                        native.output = output;
+                        emit({step: 'native', completed: 1, total: 1, done: true, log: `${output.filename}（${formatMB(output.bytes)}）`});
+                        return {filename: output.filename, data: new Uint8Array([0]), warnings: output.warnings};
+                    }
+                };
+                targets.push(target === 'android-apk' ? createAndroidTarget(nativeOptions) : createWebView2Target(nativeOptions));
             }
 
             const runtimeBase = new URL('/packager-runtime/', window.location.origin).href;
@@ -400,27 +524,28 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
                 completed: 1,
                 total: 1,
                 done: true,
-                log: `${t('打包产物已生成：')}${artifact.filename}（${formatMB(artifact.data.byteLength)}）`
+                log: `${t('打包产物已生成：')}${artifact.filename}（${formatMB(native.output?.bytes ?? artifact.data.byteLength)}）`
             });
 
             checkAbort(signal);
-            const ext = target === 'html' ? 'html' : 'zip';
-            const defaultFilename = `${safeBaseName(settings.app.windowTitle || title)}.${ext}`;
+            const output = native.output;
+            const ext = target === 'html' ? 'html' : target === 'ios-ipa' ? 'ipa' : target === 'webview2-win64' ? 'exe' : target === 'android-apk' ? 'apk' : 'zip';
+            const defaultFilename = output?.filename ?? (ext === 'ipa' ? artifact.filename : `${safeBaseName(settings.app.windowTitle || title)}.${ext}`);
             emit({step: 'save', label: t('保存到本地'), completed: 0, total: 1, log: t('请选择保存位置…')});
 
-            const chosen = await saveDialog({
-                defaultPath: defaultFilename,
-                filters: [
-                    ext === 'html'
-                        ? {name: 'HTML Application', extensions: ['html']}
-                        : {name: 'ZIP Archive', extensions: ['zip']}
-                ]
-            });
+            const options = {defaultPath: defaultFilename, filters: [SAVE_FILTERS[ext]]};
+            let chosen: string | null;
+            if (output) {
+                chosen = await saveNativeOutput(output.outputToken, options, signal);
+                native.output = null;
+            } else {
+                chosen = await saveDialog(options);
+                checkAbort(signal);
+                if (chosen) await writeFileAtomic(chosen, artifact.data);
+            }
             if (!chosen) {
                 return {canceled: true};
             }
-
-            await writeFileAtomic(chosen, artifact.data);
             emit({
                 step: 'save',
                 completed: 1,
@@ -429,9 +554,20 @@ export const createDesktopPackager = (getProjectKey: () => string): HostExport =
                 log: `${t('已保存到：')}${chosen}`
             });
             return {canceled: false};
+        } catch (cause) {
+            if (typeof cause === 'string' && Object.prototype.hasOwnProperty.call(TOOLCHAIN_MESSAGES, cause)) {
+                throw new Error(t(TOOLCHAIN_MESSAGES[cause]));
+            }
+            throw cause;
         } finally {
             unlistenExtensionServiceProxy();
             unlistenDownload();
+            unlistenNative?.();
+            signal.removeEventListener('abort', cancelNative);
+            if (native.output && signal.aborted) {
+                await invoke('packager_native_take', {token: native.output.outputToken, dest: null}).catch(() => undefined);
+            }
+            if (isNative) void refreshNativeAvailability();
         }
     }
 });

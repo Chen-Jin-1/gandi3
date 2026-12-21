@@ -121,6 +121,8 @@ const screenshotScene = async (ref: string, width: number, height: number, forma
     return {...value, ...describe};
 };
 
+import {importAddon} from '@/agent/addonSession';
+
 const handle = async (request: RunnerRequest): Promise<unknown> => {
     switch (request.op) {
     case 'load': {
@@ -131,6 +133,14 @@ const handle = async (request: RunnerRequest): Promise<unknown> => {
         void loadExtensionServices(vm.extensionManager).catch(() => undefined);
         progress('project-load');
         await vm.loadProject(request.sb3);
+        if (request.addon) {
+            const {source, uploaded} = request.addon;
+            const instance = uploaded ?
+                (await vm.extensionManager.readDevelopmentExtension(() => importAddon(source))).instance :
+                new (await importAddon(source)).default(vm.runtime);
+            if (instance.getInfo().id !== request.addon.id) throw Error('DevKit ID mismatch');
+            vm.extensionManager.registerExtension(request.addon.id, instance, true);
+        }
         const settings = applyRunnerProjectOptions(vm, request.options);
         progress('stage-size');
         applyStageSize();

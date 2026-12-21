@@ -3,6 +3,7 @@ mod clipboard;
 mod collab_auth;
 mod drag_ghost;
 mod file_save;
+mod native_build;
 mod packager;
 mod projects;
 mod tearoff;
@@ -637,6 +638,7 @@ pub fn run() {
         .manage(WindowRegistry::default())
         .manage(collab_auth::CollabAuthState::default())
         .manage(updater::Updater::default())
+        .manage(native_build::NativeBuilds::default())
         .manage(SharedCliWatcher(Arc::clone(&watcher_state)))
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -725,6 +727,10 @@ pub fn run() {
             updater::update_set_auto_check,
             updater::update_set_channel,
             packager::packager_ensure_component,
+            native_build::packager_native_availability,
+            native_build::packager_native_build,
+            native_build::packager_native_cancel,
+            native_build::packager_native_take,
             packager::packager_load_settings,
             packager::packager_save_settings,
         ])

@@ -61,6 +61,8 @@ Discover: gandi overview | outline | files [GLOB] [--kind blocks] [--prefix PATH
           gandi grep 'score' [--glob '**/*.js'] [--context 2] [--regex] [--opcode]   # search file contents; files lists, grep searches
           gandi blocks QUERY | extensions [QUERY words] [--limit N --offset N --paged] | extension EXACT_ID | install EXACT_ID
           gandi extension-blocks ID [QUERY words] [--source auto|runtime|static] | extension-sources
+          gandi addon upload FILE.js --type extension|plugin [--watch]
+          gandi addon list | inspect|logs|validate|reload|test|capture|unload ID [--output panel.png]
           gandi guide TOPIC [--text]   # --text prints the guide as plain text instead of JSON; topics: gandi guide index
 Edit:     gandi pull DIR [--force] | push DIR [--dry-run] [--force] [--delete]   # the project as a local folder (guide game)
           gandi check REF --file draft.js | write REF --file draft.js --base-rev REV|null   # binary files (png, wav) are sent as base64
@@ -133,6 +135,7 @@ const commandSchemas = {
     extension: [{}, 1, 1], install: [{}, 1, 1], runner: [{}, 1, 1], changes: [{}, 0, 0],
     script: [{...jsonOptions, '--expected-rev': 'value', '--dry-run': 'flag'}, 1, 1],
     'extension-blocks': [{'--limit': 'value', '--offset': 'value', '--source': 'value'}, 1, 257],
+    addon: [{'--output': 'value', '--type': 'value', '--watch': 'flag'}, 1, 2],
     'extension-sources': [{}, 0, 0],
     check: [{...contentOptions, '--strict-exit': 'flag', '--baseline': 'flag'}, 1, 1], write: [{...contentOptions, '--base-rev': 'value'}, 1, 1], mkdir: [{}, 1, 1],
     edit: [{...jsonOptions, '--edits-file': 'value', '--base-rev': 'value', '--dry-run': 'flag'}, 1, 1],
@@ -213,7 +216,8 @@ const parseCommand = () => {
         if (parsed.has(left) && parsed.has(right)) fail('E_ARGS', `${left} and ${right} are mutually exclusive`);
     // validate --timeout / GANDI_CLI_TIMEOUT_MS before any network traffic, but only where an editor request will use it
     if (!NO_EDITOR_COMMANDS.has(command) && !parsed.has('--help')) timeoutOverride();
-    if (!LOCAL_PATH_COMMANDS.has(command)) for (const value of positional) rejectMsysPath(value, PATH_REF_COMMANDS.has(command));
+    if (!LOCAL_PATH_COMMANDS.has(command) && !(command === 'addon' && positional[0] === 'upload'))
+        for (const value of positional) rejectMsysPath(value, PATH_REF_COMMANDS.has(command));
     rejectMsysPath(parsed.get('--prefix'), true);
     if (!parsed.has('--help') && (positional.length < schema[1] || positional.length > schema[2]))
         fail('E_ARGS', `${command} expects ${schema[1] === schema[2] ? schema[1] : `${schema[1]}–${schema[2]}`} positional arguments`);
@@ -723,6 +727,26 @@ try {
         // --compact: 名字 + 第一句 + 必填参数；完整说明用 gandi tools NAME
         output({editorTools: flag('--compact') ? matched.map(tool => ({name: tool.name,
             summary: tool.description.split(/(?<=[.。])\s/)[0].slice(0, 160), required: tool.inputSchema?.required ?? []})) : matched});
+    }
+    else if (command === 'addon' && positional[0] === 'upload') {
+        const file = positional[1];
+        const kind = option('--type') ?? file?.match(/\.(extension|plugin)\.m?js$/i)?.[1].toLowerCase();
+        if (!file || !/\.m?js$/i.test(file) || !['extension','plugin'].includes(kind) || option('--output'))
+            fail('E_ARGS', 'gandi addon upload FILE.js --type extension|plugin [--watch]');
+        const {uploadAddon} = await import('../lib/addon-upload.mjs');
+        await uploadAddon({file, kind, watch:flag('--watch'), request, output, readUtf8, binding:readBinding});
+    }
+    else if (command === 'addon') {
+        const [action, id] = positional;
+        const path = option('--output');
+        if (option('--type') || flag('--watch') || !['list','inspect','logs','validate','reload','test','capture','unload'].includes(action) ||
+            (action === 'list' ? !!id : !id) || (path && (action !== 'capture' || !/\.png$/i.test(path))))
+            fail('E_ARGS', 'See gandi addon --help');
+        const result = await request('dev_addon', {action, ...(id ? {id} : {})});
+        if (path) {
+            fs.writeFileSync(path, decodeImageOutput(result, path).bytes);
+            output({path, panel:result.panel, width:result.width, height:result.height});
+        } else output(result);
     }
     else if (command === 'overview') output(await request('get_overview'));
     else if (command === 'files' && (positional.length || option('--cursor') || option('--sort') || option('--json') || option('--args-file'))) {

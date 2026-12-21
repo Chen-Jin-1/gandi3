@@ -400,8 +400,12 @@ const runNextScratchTask = () => {
             // This exclusive task owns active; no other continuation can turn it back on.
             // eslint-disable-next-line require-atomic-updates
             task.active = false;
-            if (!completed && task.vm.removeListener) {
-                for (const listener of scopeLocaleListeners) task.vm.removeListener('LOCALE_CHANGED', listener);
+            if (task.vm.removeListener) {
+                const release = () => {
+                    for (const listener of scopeLocaleListeners.splice(0)) task.vm.removeListener('LOCALE_CHANGED', listener);
+                };
+                if (!completed) release();
+                else if (task.onRelease) task.onRelease(release);
             }
             for (const name of ['apply', 'call', 'bind']) {
                 if (fnProto[name] !== saved[name]) {
@@ -429,9 +433,9 @@ const runNextScratchTask = () => {
 };
 
 /** Exclusive, cancellable and bounded Scratch API scope; callback must guard after its awaits. */
-const withScratchAPI = (vm, callback, {signal, guard = () => {}, timeout = LOAD_TIMEOUT} = {}) =>
+const withScratchAPI = (vm, callback, {signal, guard = () => {}, timeout = LOAD_TIMEOUT, onRelease} = {}) =>
     new Promise((resolve, reject) => {
-        const task = {vm, callback, resolve, reject, active: true, started: false};
+        const task = {vm, callback, resolve, reject, onRelease, active: true, started: false};
         task.context = createExtensionLoadContext([signal], () => {
             if (!task.active) throw loadError('E_CANCELLED', 'Extension API scope has ended');
             guard();

@@ -1198,6 +1198,29 @@ class ExtensionManager {
         }
     }
 
+    // Evaluate a trusted local file with the normal Scratch API, but defer registration to
+    // the editor so collision checks run before the VM or project catalogue is changed.
+    async readDevelopmentExtension (evaluate, guard = () => {}, signal) {
+        let dispose;
+        return withScratchAPI(this.vm, async () => {
+            const mod = await evaluate();
+            guard();
+            const registrations = global.IIFEExtensionInfoList || [];
+            if (registrations.length > 1) throw new Error('Upload one extension per file');
+            let exported = mod.default || global.tempExt?.Extension;
+            if (exported && typeof exported === 'function' && !isConstructor(exported)) {
+                exported = await exported();
+                guard();
+            }
+            const instance = registrations[0]?.extensionInstance ||
+                (typeof exported === 'function' ? new exported(this.runtime) : exported);
+            if (!instance || typeof instance.getInfo !== 'function') {
+                throw new Error('Expected Scratch.extensions.register(instance) or an exported extension');
+            }
+            return {mod, instance, dispose: () => dispose && dispose()};
+        }, {guard, signal, onRelease: release => { dispose = release; }});
+    }
+
     async loadExternalExtensionById (extensionId, shouldReplace = false, guard = () => {}, signal, construct) {
         const context = this._extensionLoadContext(guard, signal);
         try {

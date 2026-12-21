@@ -4,6 +4,7 @@ import type {OperationContext} from './operation';
 import {parseTestSuite, executeTestSuite} from './testSuite';
 import type {RunnerProjectOptions} from '@/runner/protocol';
 export interface SuiteProjectSource {
+    addon?: import('@/runner/host').RunnerSource['addon'];
     version(): number;
     save(): Promise<ArrayBuffer>;
     options(): RunnerProjectOptions;
@@ -48,7 +49,7 @@ export const runSavedTestSuite = async (files: VirtualFiles, args: {ref: string;
             check();
             // Every case gets a fresh iframe/module realm and the SAME immutable saved baseline.
             // The normal interactive background runner is never stopped or commandeered.
-            return new BackgroundStage({version: () => version, options: () => ({...options}),
+            return new BackgroundStage({addon: source.addon, version: () => version, options: () => ({...options}),
                 save: async () => snapshot.slice(0)});
         }
     });

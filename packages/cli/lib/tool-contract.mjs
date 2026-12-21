@@ -23,6 +23,10 @@ const tool = (name, description, properties = {}, required = [], effects = ['rea
         binding: effects.every(effect => effect === 'read') ? 'none' : 'session', approval, revision});
 };
 tool('get_overview', 'Summarize the paired project and virtual file kinds.');
+tool('dev_addon', 'Inspect or exercise a trusted development session. upload sends standalone JavaScript from an authorized CLI; the editor asks before the first load. Cannot enable development mode or grant trust.',
+    {action: enumeration(['list','inspect','logs','validate','reload','test','capture','upload','unload']), id: string(1,128),
+        kind: enumeration(['extension','plugin']), filename: string(1,255), source: string(1,4 * 1024 * 1024), watched: boolean}, ['action'],
+    ['third-party-code'], ['extension-install']);
 tool('list_files', 'List virtual files with ids, paths, kinds, revisions and encoding; filter by prefix/kind/exclude. Rig files (kind "rig") are hidden by default and counted in the result (then {files, hidden:{rig}, hint}); pass includeRig:true, kind:"rig", or your own exclude to list them.',
     {prefix: string(), kind: union(kind, array(kind)), exclude: union(kind, array(kind)), includeRig: boolean});
 tool('project_outline', 'Paged scene/sprite/script outline. Read this first for large projects.',
@@ -185,6 +189,16 @@ export const validateToolArgs = (name, args) => {
     const descriptor = Object.hasOwn(toolContract, name) ? toolContract[name] : null;
     if (!descriptor) throw failure('E_TOOL', `Unknown tool: ${name}`);
     validate(descriptor.inputSchema, args, 'args');
+    if (name === 'dev_addon') {
+        if (args.action === 'upload') {
+            if (args.id !== undefined || !args.kind || !args.source?.trim() || !/^[^/\\\x00-\x1f]+\.m?js$/i.test(args.filename ?? '') ||
+                new TextEncoder().encode(args.source).length > 4 * 1024 * 1024) {
+                throw failure('E_ARGS', 'upload requires kind, a .js/.mjs basename and standalone JavaScript (max 4 MiB)');
+            }
+        } else if (Object.keys(args).some(key => key !== 'action' && key !== 'id') || (args.action === 'list') !== !args.id) {
+            throw failure('E_ARGS', 'Expected only action and module id (no id for list)');
+        }
+    }
     return args;
 };
 /** Only apply_patch / arrange dryRun is transport-readonly. Script dryRun can still perform approved network I/O. */

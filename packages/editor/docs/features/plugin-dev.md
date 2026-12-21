@@ -9,6 +9,23 @@
 
 ![示例插件「积木统计」：顶栏最右边多了一格，点开是一个浮窗面板](images/plugin-dev-2-panel.png)
 
+## 在测试作品里热更新插件和扩展
+
+打开 **设置 → CLI → 开发者模式**。开发代码会以编辑器权限运行，只加载你信任的文件或服务。
+同一时间调试一个文件或一个项目，开发代码不写进作品。两种方式任选其一：
+
+- **已有独立 JS 文件**：用支持 `addon` 的 Gandi CLI 执行 `gandi up`，连接并授权当前编辑器。
+  运行 `gandi addon upload demo.js --type plugin --watch`，在编辑器确认文件名并点击「信任并加载」。
+  积木扩展用 `--type extension`。文件需为 UTF-8 的 `.js` 或 `.mjs`，不超过 4 MiB。
+  保存后自动上传；按 `Ctrl+C` 停止监听，运行 `gandi addon unload ID` 卸载，`ID` 取上传结果的 `id`。
+- **TypeScript 项目**：按 [Gandi 3 DevKit](https://github.com/kukemc/gandi3-devkit) 的说明创建项目，
+  在项目目录运行 `npm run dev`。核对终端和设置中显示的 Session，再点击「信任并加载」。
+  `hybrid` 模板能同时调试积木与插件。服务重启后需要重新确认，结束时在设置中点击「断开」。
+
+关闭「热更新」后，点击「重新加载」应用新版本。编译失败时保留上一版。已连接 CLI 的话，
+用 `gandi addon inspect ID` 比较 `revision` 和 `loadedRevision`，用 `gandi addon logs ID` 查看错误。
+`gandi addon capture ID --output panel.png` 会渲染第一个注册的插件面板，交互仍需在编辑器中验证。
+
 ## 先装上示例
 
 编辑器自带一个能跑的示例插件「积木统计」，统计作品里每个角色有多少积木、多少段脚本。它把插件
