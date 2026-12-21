@@ -120,12 +120,24 @@ export const workerStage = (host: HTMLElement, post: Post, signal: AbortSignal) 
                 node.autocomplete = 'off';
                 node.maxLength = 8192;
                 node.style.cssText = 'position:absolute;pointer-events:auto;resize:none;border:0;background:transparent';
+                if (item.selection) {
+                    node.style.cssText += ';pointer-events:none;min-width:96px;height:20px;padding:0';
+                }
+                let composing = false;
                 const edit = (event: Event) => {
-                    if (event instanceof KeyboardEvent && event.code === 'Enter' && !event.isComposing) event.preventDefault();
+                    if (event.type === 'compositionstart') composing = true;
+                    if (event.type === 'compositionend') composing = false;
+                    if (item.selection && event.type === 'focus') return;
+                    const ime = composing || (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229));
+                    if (event instanceof KeyboardEvent && event.code === 'Enter' && !ime) event.preventDefault();
                     post({type: 'edit', token, event: event.type, focused: node === document.activeElement,
                         value: node.value, start: node.selectionStart ?? 0, end: node.selectionEnd ?? 0,
-                        code: event instanceof KeyboardEvent && !event.isComposing ? event.code : undefined});
+                        composing: ime, revision: Number(node.dataset.selectionRevision),
+                        code: event instanceof KeyboardEvent && !ime ? event.code : undefined});
                 };
+                if (item.selection) {
+                    for (const name of ['compositionstart', 'compositionend', 'selectionchange']) node.addEventListener(name, edit);
+                }
                 for (const name of ['focus', 'blur', 'input', 'keydown', 'keyup', 'select']) {
                     node.addEventListener(name, edit);
                 }
@@ -133,13 +145,19 @@ export const workerStage = (host: HTMLElement, post: Post, signal: AbortSignal) 
                 field = node;
             }
             field.placeholder = item.placeholder;
-            if (field.value !== item.value) field.value = item.value;
+            // 输入中的 DOM 比 Worker 回传的帧更新，不能用旧帧覆盖候选串或选区。
+            if ((!item.selection || field !== document.activeElement) && field.value !== item.value) field.value = item.value;
             Object.assign(field.style, {
-                left: percent(item.left), top: percent(item.top), width: percent(item.width), height: percent(item.height),
+                left: percent(item.left), top: percent(item.top), width: percent(item.width), height: item.selection ? '20px' : percent(item.height),
                 color: item.color, fontSize: Math.max(1, Math.min(256, item.fontSize || 14)) + 'px',
                 opacity: Number.isFinite(item.opacity) ? item.opacity : 1
             });
             if (item.focused && document.activeElement !== field) field.focus({preventScroll: true});
+            if (item.selection && field.dataset.selectionRevision !== String(item.selection.revision)) {
+                const {start, end, backwards, revision} = item.selection;
+                field.dataset.selectionRevision = String(revision);
+                field.setSelectionRange(start, end, backwards ? 'backward' : 'forward');
+            }
             if (!item.focused && document.activeElement === field) field.blur();
         }
     };
@@ -187,7 +205,8 @@ export const workerStage = (host: HTMLElement, post: Post, signal: AbortSignal) 
         }
         if (action === 'down') {
             canvas.setPointerCapture(event.pointerId);
-            (document.activeElement as HTMLElement)?.blur?.();
+            const active = document.activeElement as HTMLElement | null;
+            if (active?.dataset.selectionRevision === undefined) active?.blur?.();
             event.preventDefault();
         }
         cancelAnimationFrame(frame);
@@ -195,7 +214,10 @@ export const workerStage = (host: HTMLElement, post: Post, signal: AbortSignal) 
         post(point);
     };
     canvas.onpointerdown = event => pointer(event, 'down');
-    canvas.onpointerup = event => pointer(event, 'up');
+    canvas.onpointerup = event => {
+        if (event.button === 3 || event.button === 4) event.preventDefault();
+        pointer(event, 'up');
+    };
     canvas.onpointermove = event => pointer(event, 'move');
     canvas.onpointercancel = event => pointer(event, 'cancel');
     canvas.oncontextmenu = event => event.preventDefault();

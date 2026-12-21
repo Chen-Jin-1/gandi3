@@ -1,5 +1,6 @@
 import {sanitizeSvg} from 'scratch-svg-renderer';
 import {engine} from './engine';
+import {decodeMsAdpcmWav} from '../sound2/io/msAdpcm';
 import {askChoice} from '@/ui/askChoice';
 import {t} from '@/i18n';
 import {gifInfo, mimeOfMedia, videoSizeOf, VIDEO_COSTUME_MIME} from './mediaCostume';
@@ -510,7 +511,7 @@ const soundFormatOf = (file: File): string => {
     return '';
 };
 
-/** 能当声音的音频：mp3 / wav 原样存，ogg、aac、flac 这些转成 wav 存。 */
+/** 能当声音的音频：mp3 和普通 wav 原样存，Microsoft ADPCM 转成 PCM，ogg、aac、flac 这些转成 wav 存。 */
 export const isSoundFile = (file: File): boolean => soundFormatOf(file) !== '';
 
 /** 只知道类型时：是不是能当声音的音频。 */
@@ -537,7 +538,13 @@ export const parseSoundFile = async (file: File): Promise<VmSound> => {
         throw new Error(t('不支持的音频格式：{p}', {p: file.type || file.name}));
     }
     const buffer: ArrayBuffer = await read(file, 'buffer');
-    const bytes = format === 'convert' ? await toWav(buffer, file) : new Uint8Array(buffer);
+    let pcm: Uint8Array | null;
+    try {
+        pcm = format === 'wav' ? decodeMsAdpcmWav(buffer) : null;
+    } catch {
+        throw new Error(t('无法解码 {name}，浏览器不支持这种音频格式', {name: file.name}));
+    }
+    const bytes = pcm ?? (format === 'convert' ? await toWav(buffer, file) : new Uint8Array(buffer));
     const vmSound = storeAsset(
         engine.storage.AssetType.Sound, format === 'convert' ? 'wav' : format, bytes
     );

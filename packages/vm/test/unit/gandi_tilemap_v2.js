@@ -61,6 +61,36 @@ const setup = async () => {
     return {vm, rt, tm, mapTarget, player, tileset, map, ground, things, slot, fn, as, store, idOf};
 };
 
+test('地形笔画上或擦掉石块，同一笔更新相接的泥土并可一起撤销', async t => {
+    const {vm, tm, mapTarget, map, tileset, things, slot} = await setup();
+    const stone = tm.addTileset(mapTarget, {name: '石', tileWidth: 16, tileHeight: 16});
+    for (const set of [tileset, stone]) {
+        set.columns = 3;
+        set.count = 3;
+    }
+    const rock = tm.addTerrain(mapTarget, stone, {name: '石', mode: 'edge', tiles: {1: 0, 2: 8}, joinWith: [tileset.id]});
+    const dirt = tm.addTerrain(mapTarget, tileset, {name: '土', mode: 'edge', tiles: {1: 0, 2: 2, 3: 514}, joinWith: [rock.id]});
+    const rockSlot = map.slotOf(stone.id);
+    const paint = (set, terrain, c, on) => tm.terrainEdits(mapTarget, map, things, set, terrain, [[c, 5]], on);
+    things.set(2, 5, makeCell(1, slot));
+    const edits = paint(stone, rock, 3, true);
+    t.equal(things.get(2, 5), makeCell(1, slot), '计算不提前写地图');
+    const undo = tm.paint(mapTarget, things, edits);
+    t.equal(things.get(2, 5), makeCell(3, slot), '泥土切到朝右过渡');
+    t.equal(things.get(3, 5), makeCell(2, rockSlot), '石头朝左连接');
+    tm.paint(mapTarget, things, paint(stone, rock, 3, false));
+    t.equal(things.get(2, 5), makeCell(1, slot), '擦除相邻石块恢复泥土边');
+    tm.paint(mapTarget, things, edits);
+    tm.paint(mapTarget, things, undo);
+    t.equal(things.get(2, 5), makeCell(1, slot));
+    t.equal(things.get(3, 5), 0);
+    things.set(2, 5, 0);
+    things.set(3, 5, makeCell(1, rockSlot));
+    tm.paint(mapTarget, things, paint(tileset, dirt, 2, true));
+    t.equal(things.get(3, 5), makeCell(2, rockSlot), '反过来画泥土时石块也切换');
+    vm.stopAll();
+});
+
 test('存档是 v2：标签带 id、瓦片上存 collide 和标签 id、单位是百分比和 #rrggbb', async t => {
     const {vm, tm, mapTarget, map, tileset, ground, idOf} = await setup();
     tm.addMarker(mapTarget, map, {type: '出生点', x: 24, y: 24});

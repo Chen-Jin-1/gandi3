@@ -33,6 +33,19 @@ const PREFETCH_AHEAD = 3;
  * moved sprite per frame, which is the largest source of per-frame garbage once a project has
  * thousands of clones, and garbage is what makes frame times spike.
  */
+// 鼠标命中判断和扩展依赖 drawableID 是可枚举的自有属性。建、删、休眠、直接换 ID 都会使反查表失效。
+const drawableDescriptor = {
+    configurable: true,
+    enumerable: true,
+    get () {
+        return this._drawableID;
+    },
+    set (id) {
+        if (this.sprite && this.sprite._collisionCloneIndex) this.sprite._collisionCloneIndex = null;
+        this._drawableID = id;
+    }
+};
+
 const scratchPosition = [0, 0];
 const scratchScale = [0, 0];
 const scratchVisPosition = [0, 0];
@@ -80,7 +93,8 @@ class RenderedTarget extends Target {
          * returned by the renderer, if rendered.
          * @type {?Number}
          */
-        this.drawableID = null;
+        this._drawableID = null;
+        Object.defineProperty(this, 'drawableID', drawableDescriptor);
 
         /**
          * Drag state of this rendered target. If true, x/y position can't be
@@ -126,6 +140,8 @@ class RenderedTarget extends Target {
         * Scratch X coordinate. Currently should range from -240 to 240.
         * @type {Number}
         */
+        this._motionPage = null;
+        this._motionRow = 0;
         this._x = 0;
 
         /**
@@ -432,18 +448,37 @@ class RenderedTarget extends Target {
     }
 
     get x () {
-        return this.isModule ? 0 : this._x;
+        if (this.isModule) return 0;
+        return this._motionPage ? this._motionPage.x[this._motionRow] : this._x;
     }
 
     set x (x) {
+        if (this._motionPage) {
+            if (typeof x === 'number') {
+                this._motionPage.x[this._motionRow] = x;
+                return;
+            }
+            // 扩展可直接写非数字，脱离数值列，保留另一个坐标。
+            this._y = this._motionPage.y[this._motionRow];
+            this._motionPage = null;
+        }
         this._x = x;
     }
 
     get y () {
-        return this.isModule ? 0 : this._y;
+        if (this.isModule) return 0;
+        return this._motionPage ? this._motionPage.y[this._motionRow] : this._y;
     }
 
     set y (y) {
+        if (this._motionPage) {
+            if (typeof y === 'number') {
+                this._motionPage.y[this._motionRow] = y;
+                return;
+            }
+            this._x = this._motionPage.x[this._motionRow];
+            this._motionPage = null;
+        }
         this._y = y;
     }
 
@@ -671,7 +706,7 @@ class RenderedTarget extends Target {
                 this.renderer.updateDrawableEffect(this.drawableID, name, this._visEffect(name));
             }
         }
-        this.renderer.updateDrawableVisible(this.drawableID, this.visible && !(vis && vis.hide));
+        this.renderer.updateDrawableVisible(this.drawableID, this.visible && !this._uiCostumeActive && !(vis && vis.hide));
         if (this.visible) {
             this.emitVisualChange();
             this.runtime.requestRedraw();
@@ -723,7 +758,7 @@ class RenderedTarget extends Target {
         }
         this.visible = !!visible;
         if (this.renderer) {
-            this.renderer.updateDrawableVisible(this.drawableID, this.visible && !(this._animVis && this._animVis.hide));
+            this.renderer.updateDrawableVisible(this.drawableID, this.visible && !this._uiCostumeActive && !(this._animVis && this._animVis.hide));
             if (this.visible) {
                 this.emitVisualChange();
                 this.runtime.requestRedraw();
@@ -1385,7 +1420,7 @@ class RenderedTarget extends Target {
             // 渲染器当场抄走两个数（Drawable.updatePosition），暂存数组不用再复制一份；每个克隆体建出来都走这里
             this.renderer.updateDrawablePosition(this.drawableID, this._visPosition());
             this.renderer.updateDrawableDirectionScale(this.drawableID, direction, scale);
-            this.renderer.updateDrawableVisible(this.drawableID, this.visible && !(this._animVis && this._animVis.hide));
+            this.renderer.updateDrawableVisible(this.drawableID, this.visible && !this._uiCostumeActive && !(this._animVis && this._animVis.hide));
             if (this.renderer.updateDrawableRotationCenterOffset) {
                 this.renderer.updateDrawableRotationCenterOffset(this.drawableID, this.rotationCenterOffset);
             }
@@ -1575,6 +1610,32 @@ class RenderedTarget extends Target {
         // （原来是 filter().map().filter() 三个中间数组）。次序和原来一样，按克隆体表。
         // 休眠场景里的克隆体 drawableID 是 null，渲染器会拿它去查 _allDrawables[null] 然后读 .skin
         const clones = firstClone.sprite.clones;
+        if (clones.length >= 96 && !firstClone.sprite.tilemap && this.renderer.nearbyCloneIndices) {
+            const sprite = firstClone.sprite;
+            let index = sprite._collisionCloneIndex;
+            if (!index || index.clones !== clones || index.length !== clones.length) {
+                const byId = new Map();
+                let unique = true;
+                for (let i = 0; i < clones.length; i++) {
+                    const id = clones[i].drawableID;
+                    if (id === null) continue;
+                    if (byId.has(id)) unique = false;
+                    byId.set(id, i);
+                }
+                index = sprite._collisionCloneIndex = {clones, length: clones.length, byId, unique};
+            }
+            const near = index.unique ? this.renderer.nearbyCloneIndices(this.drawableID, index.byId) : null;
+            if (near && sprite._collisionCloneIndex === index) {
+                let n = 0;
+                for (let i = 0; i < near.length; i++) {
+                    const clone = clones[near[i]];
+                    if (!clone.dragging && clone.drawableID !== null) near[n++] = clone.drawableID;
+                }
+                if (!n) return false;
+                near.length = n;
+                return this.renderer.isTouchingDrawables(this.drawableID, near);
+            }
+        }
         const drawableCandidates = [];
         if (firstClone.sprite.tilemap) {
             // 对方是地图：它的每个层各有一个 drawable，都要问到

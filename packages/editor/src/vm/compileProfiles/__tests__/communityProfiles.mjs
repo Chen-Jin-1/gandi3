@@ -40,6 +40,66 @@ for (const [m, k, n] of [[32, 32, 32], [33, 61, 31], [91, 113, 77], [67, 17, 39]
 }
 assert.equal(multiplySimd(makeMatrix(1024, 8), makeMatrix(8, 1024)), undefined, '超过内存预算');
 
+// 用真实的 Worker 处理函数同步传递消息，覆盖奇数行拆分、共享内存复用和超时后回退。
+const buildRows = async file => (await build({
+    entryPoints: [fileURLToPath(new URL('../' + file, import.meta.url))],
+    bundle: true, write: false, format: 'iife', globalName: 'api',
+    define: {'import.meta.url': JSON.stringify('https://example.invalid/')}
+})).outputFiles[0].text;
+const workerCode = await buildRows('matrixRows.worker.ts');
+let jobs = 0;
+let stopped = false;
+class LocalWorker {
+    constructor () {
+        this.scope = {postMessage: data => this.onmessage({data})};
+        new Function('self', workerCode)(this.scope);
+    }
+    postMessage (data) {
+        if (data.buffer && ++jobs === 3) return;
+        this.scope.onmessage({data});
+    }
+    terminate () {
+        stopped = true;
+    }
+}
+const parallel = new Function('Worker', 'globalThis', 'navigator',
+    await buildRows('matrixSimd.ts') + '\nreturn api;')(LocalWorker, {crossOriginIsolated: true}, {hardwareConcurrency: 2});
+await parallel.prepareMatrixSimd();
+for (const rows of [257, 261, 257, 259, 257]) {
+    const a = makeMatrix(rows, 256);
+    const b = makeMatrix(256, 257);
+    assert.deepEqual(parallel.multiplySimd(a.slice(), b), multiplySimd(a, b));
+}
+assert.equal(jobs, 3);
+assert.equal(stopped, true);
+
+// 真实线程的时序由浏览器验证。这里按同步顺序验证三个辅助线程的行范围和结果拼接。
+let created = 0;
+let sent = 0;
+class RowWorker extends LocalWorker {
+    constructor () {
+        super();
+        created++;
+    }
+    postMessage (data) {
+        if (data.buffer) sent++;
+        this.scope.onmessage({data});
+    }
+}
+const lanes = new Function('Worker', 'globalThis', 'navigator', 'document',
+    await buildRows('matrixSimd.ts') + '\nreturn api;')(RowWorker, {crossOriginIsolated: true}, {hardwareConcurrency: 8}, {});
+await lanes.prepareMatrixSimd();
+const many = makeMatrix(387, 384);
+const wide = makeMatrix(384, 385);
+assert.deepEqual(lanes.multiplySimd(many.slice(), wide), multiplySimd(many, wide));
+assert.equal(created, 3);
+assert.equal(sent, 3);
+const {pack} = new Function(await buildRows('matrixGpu.js') + '\nreturn api;')();
+assert.deepEqual(Array.from(pack(new Float64Array([2, 4]), 1, 1, 1)), [1, 1, 1, 2, 4]);
+for (const input of [[2.5, 4], [NaN, 1], [65536, 65536], [Infinity, 0], [-2147483648, -1]]) {
+    assert.equal(pack(new Float64Array(input), 1, 1, 1), null);
+}
+
 // 模拟宿主允许检测 Wasm，但在实际编译时拒绝。失败后不会反复请求。
 const blocked = await import(moduleURL + '#blocked');
 const instantiate = WebAssembly.instantiate;

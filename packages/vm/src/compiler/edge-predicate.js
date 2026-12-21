@@ -83,12 +83,31 @@ const build = (ir, target) => {
         // 和编译产物里求 hat 条件时一样：带返回值的自制积木在 hat 里会先让出，于是这里会被判成「离不开线程」
         gen.isInHat = true;
         gen.pushFrame(new JSGenerator.unstable_exports.Frame(false));
+        // 只缓存单个标量与常量的纯字符串比较，每帧仍读一次实际值并更新边沿。
+        // 对象可能就地变化，数字比较本就便宜，两者都不跳过计算。
+        let input = null;
+        if (['op.equals', 'op.less', 'op.greater'].includes(condition.kind)) {
+            const variable = condition.left.kind === 'constant' ? condition.right :
+                (condition.right.kind === 'constant' ? condition.left : null);
+            if (variable && variable.kind === 'var.get' && !variable.variable.numeric) {
+                const ref = gen.descendVariable(variable.variable);
+                input = ref.source;
+                ref.source = '$current';
+            }
+        }
         const expression = gen.descendInput(condition).asBoolean();
-        const body = `${gen.hoisted}return ${expression};\n`;
+        let body = `${gen.hoisted}return ${expression};\n`;
         if (NEEDS_THREAD.test(body)) return null;
         let setup = '';
         for (const value of Object.keys(gen._setupVariables)) {
             setup += `const ${gen._setupVariables[value]} = ${value};\n`;
+        }
+        if (input) {
+            setup += 'let $last, $answer;\n';
+            body = `const $current = ${input};\n` +
+                'if (typeof $current === "string" && $current === $last) return $answer;\n' +
+                `${gen.hoisted}const $next = ${expression};\n` +
+                '$last = $current; $answer = $next; return $next;\n';
         }
         source = `(function edgePredicateFactory${factoryCounter++}(thread) { ` +
             'const target = thread.target; const runtime = target.runtime; const stage = runtime.getTargetForStage();\n' +

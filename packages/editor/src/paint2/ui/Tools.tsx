@@ -116,6 +116,9 @@ const GROUPS: ToolId[][] = [
     ['eyedropper'],
     ['fill']
 ];
+// UI layouts use text as often as shapes. Keep it on the toolbar even after an image import.
+const UI_GROUPS: ToolId[][] = GROUPS.flatMap(ids => ids.includes('text') ?
+    [['text'] as ToolId[], ids.filter(id => id !== 'text' && id !== 'video')] : [ids]);
 
 /**
  * 跟前一组之间不画分隔线的组 —— 分隔线只画在四段之间（见文件头）。
@@ -526,14 +529,15 @@ export const CurrentColour: React.FC<{
 
 const Tools: React.FC<{
     value: ToolId;
+    studio?: boolean;
     compact?: boolean;
     onChange: (tool: ToolId) => void;
     /** 当前颜色那一块，跟在油漆桶后面。 */
     colour?: React.ReactNode;
     children?: React.ReactNode;
-}> = ({value, compact, onChange, colour, children}) => (
+}> = ({value, studio, compact, onChange, colour, children}) => (
     <div className="p2-tools">
-        {GROUPS.map((ids, i) => (
+        {(studio ? UI_GROUPS : GROUPS).map((ids, i) => (
             <React.Fragment key={ids[0]}>
                 {i > 0 && !JOINED.includes(ids[0]) ? <div className="p2-sep" /> : null}
                 <Group ids={ids} value={value} compact={compact} onChange={onChange} />

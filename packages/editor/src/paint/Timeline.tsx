@@ -101,6 +101,7 @@ interface Props {
      * 「敌人」里点「画一个造型」，东西会掉到根目录去。
      */
     onCreate: () => void | Promise<unknown>;
+    onCreateUI?: () => Promise<void>;
 }
 
 /** 一格造型在资源库里的身份：造型对象的 id 和它指向的条目。 */
@@ -225,7 +226,7 @@ const writeTrackH = (px: number): void => {
 };
 
 const Timeline: React.FC<Props> = ({
-    targetId, costumes, selected, onSelect, onPreview, onion, onToggleOnion, onCreate
+    targetId, costumes, selected, onSelect, onPreview, onion, onToggleOnion, onCreate, onCreateUI
 }) => {
     /** 现在停在哪个文件夹里；'' 是根目录。 */
     const [path, setPath] = useState('');
@@ -1495,6 +1496,11 @@ const Timeline: React.FC<Props> = ({
             icon: <LuBrush size={14} />,
             onClick: () => addInto(() => Promise.resolve(onCreate()))
         },
+        ...(onCreateUI ? [{
+            label: t('新建界面造型'),
+            icon: <LuLayoutGrid size={14} />,
+            onClick: () => addInto(onCreateUI)
+        }] : []),
         {
             label: t('从剪贴板新建{noun}', {noun}),
             icon: <LuClipboardPaste size={14} />,
@@ -1765,7 +1771,7 @@ const Timeline: React.FC<Props> = ({
          */
         if (cmd && !e.shiftKey && !e.altKey && key === 'c') {
             e.preventDefault();
-            const item = costumes.find(c => c.index === shown);
+            const item = pickedItems.length === 1 ? pickedItems[0] : costumes.find(c => c.index === shown);
             if (item) {
                 copyTo({what: 'asset', kind: 'costume', targetId, assetName: item.rawName, name: item.name});
                 toast.success(t('已复制 {name}', {name: item.name}));
@@ -1798,7 +1804,7 @@ const Timeline: React.FC<Props> = ({
             return;
         }
         e.preventDefault();
-        if (pickedItems.length > 1) {
+        if (pickedItems.length) {
             removeMany(pickedItems);
             return;
         }
@@ -2230,6 +2236,9 @@ const Timeline: React.FC<Props> = ({
                                             : c.name}
                                         draggable
                                         onClick={e => {
+                                            // 舞台会在点击后让按钮失焦。把焦点交给稳定的造型条，
+                                            // 切换或删除缩略图后，复制、粘贴和删除仍归这一条。
+                                            if (e.detail) track.current?.focus({preventScroll: true});
                                             stop();
                                             // Ctrl / Shift 只是挑，不换画板里开着的那张。
                                             if (e.ctrlKey || e.metaKey) {

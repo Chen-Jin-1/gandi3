@@ -1118,7 +1118,7 @@ class VirtualMachine extends EventEmitter {
          * 按 md5ext 去重：卸载会把场景里那张造型同时变成「资源库孤儿条目」和「场景钉住的资源」，
          * 两条路都会把它交出来，不去重的话同一份字节在清单里出现两次。
          */
-        const merged = allAssets.concat(libraryAssets);
+        const merged = allAssets.concat(libraryAssets, this.runtime.fontManager.serializeAssets());
         const seen = new Set(merged.map(asset => (asset ? `${asset.assetId}.${asset.dataFormat}` : '')));
         return merged.concat(unloadedAssets.filter(asset => {
             const key = asset ? `${asset.assetId}.${asset.dataFormat}` : '';
@@ -1127,9 +1127,6 @@ class VirtualMachine extends EventEmitter {
             return true;
         }));
 
-        // TODO: we don't support custom fonts yet
-        // const fonts = this.runtime.fontManager.serializeAssets();
-        // return allAssets.concat(fonts);
     }
 
     generateUid () {

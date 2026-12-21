@@ -691,7 +691,10 @@ export const useEditor = (initial?: Doc) => {
                 after = removeNodes(after, additions.map(node => node.id));
                 after = insertIntoIsolation(after, additions, scope);
             }
-            return constrainIsolationEdit(before, after, scope);
+            const scoped = constrainIsolationEdit(before, after, scope);
+            // Isolation constrains the node tree. Costume interaction settings
+            // live on the document, including ones edited inside a group.
+            return before.costumeUI === after.costumeUI ? scoped : {...scoped, costumeUI: after.costumeUI};
         });
     }, []);
     const [selection, setSelectionState] = useState<NodeId[]>([]);
@@ -749,6 +752,9 @@ export const useEditor = (initial?: Doc) => {
      */
     useEffect(() => {
         const first = selection.length ? findNode(docNow.current, selection[0]) : null;
+        // Opening a UI window auto-selects its background. Keep the pen colour
+        // so the first shape drawn on top is visible.
+        if (first && first.id === docNow.current.frame?.layerId) return;
         if (!first || (first.kind !== 'path' && first.kind !== 'text')) {
             return;
         }
@@ -2955,6 +2961,11 @@ export const useEditor = (initial?: Doc) => {
 
         if (clicks >= 2 && !e.altKey) {
             const node = findNode(now, target);
+            if (node?.kind === 'raster' && node.previewOnly) {
+                setSelection([target]);
+                lastDown.current = null;
+                return;
+            }
             /*
              * 双击一条路径：直接进节点工具改形状。
              *
@@ -4354,6 +4365,17 @@ export const useEditor = (initial?: Doc) => {
         setJoinOfPicked, setCornerRadiusOfPicked,
         setPickedAnchorAt, setPickedHandle, nudgeAnchors,
         endPen,
+        // The owning document keeps undo together with bindings and layout. Do not
+        // retain old preview canvases in a second drawing history.
+        syncSheet: (next: Doc) => {
+            undoStack.current.length = 0;
+            redoStack.current.length = 0;
+            if (isolationRef.current && !findNode(next, isolationRef.current)) {
+                setIsolation([]);
+                isolationRef.current = null;
+            }
+            setDocRaw(next);
+        },
         replaceDoc: (next: Doc) => {
             isolationRef.current = null;
             pendingScopeSelection.current = null;

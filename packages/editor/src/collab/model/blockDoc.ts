@@ -1,10 +1,10 @@
 /**
- * 积木在文档里怎么存（文档格式 2）：一块积木拆成几条，各自合并。
+ * 积木在文档里怎么存（文档格式 2 和 3）：一块积木拆成几条，各自合并。
  *
  *   `<id>`          积木本身：op、sh、m、c、hd、lk、cl
  *   `<id>\u0001at`   挂在哪：{p, s, o?}
  *   `<id>\u0001xy`   顶层坐标：{x, y}，不在顶层是 null
- *   `<id>\u0001f`    字段：{名字: [值, id?, 变量类型?]}，没有字段是 null
+ *   `<id>\u0001f`    格式 2 是字段对象或 null，格式 3 是按名字存 [值, id?, 变量类型?] 的 Y.Map
  *
  * 为什么拆：一块积木整条存的话，两个人同时改它的不同地方（一个挪、一个改数字、一个点 ➕），合并时
  * 后写的整条盖掉先写的 —— 离线编辑时尤其常见。拆开之后这几件事各写各的键，都留下。
@@ -72,7 +72,8 @@ const assemble = (map: Y.Map<Any>, id: string, core: Any): BlockRecord => {
         rec.x = xy.x;
         rec.y = xy.y;
     }
-    const f = map.has(id + F) ? map.get(id + F) : core.f;
+    const fields = map.has(id + F) ? map.get(id + F) : core.f;
+    const f = fields instanceof Y.Map ? Object.fromEntries(fields.entries()) : fields;
     if (f && Object.keys(f).length) {
         rec.f = f;
     }
@@ -122,6 +123,7 @@ export const removeBlock = (map: Y.Map<Any>, id: string): void => {
  * 亲手挪了顶层积木（坐标变了）时「挂在哪」也以本地为准。
  */
 export const writeBlocks = (map: Y.Map<Any>, now: Record<string, BlockRecord>, base?: Record<string, BlockRecord>): void => {
+    const splitFields = map.doc?.getMap('meta').get('formatVersion') === 3;
     if (base) {
         for (const id in base) {
             if (!(id in now) && map.has(id)) {
@@ -155,7 +157,18 @@ export const writeBlocks = (map: Y.Map<Any>, now: Record<string, BlockRecord>, b
             put(map, id, coreOf(n));
             put(map, id + AT, atOf(n));
             put(map, id + XY, xyOf(n));
-            put(map, id + F, fOf(n));
+            if (splitFields && !map.has(id + F)) {
+                // 即使暂时没有字段也先创建共享表，避免两端并发创建两张不同的表。
+                map.set(id + F, new Y.Map(Object.entries(n.f ?? {})));
+            } else if (map.get(id + F) instanceof Y.Map) {
+                const fields = map.get(id + F) as Y.Map<Any>;
+                for (const name of fields.keys()) {
+                    if (!Object.prototype.hasOwnProperty.call(n.f ?? {}, name)) fields.delete(name);
+                }
+                for (const [name, value] of Object.entries(n.f ?? {})) put(fields, name, value);
+            } else {
+                put(map, id + F, fOf(n));
+            }
             continue;
         }
         const moved = !same(xyOf(n), xyOf(b!));
@@ -167,19 +180,23 @@ export const writeBlocks = (map: Y.Map<Any>, now: Record<string, BlockRecord>, b
         }
         if (!same(fOf(n), fOf(b!))) {
             // 字段再按名字合并：只换本地改过的那几个
-            const merged: Any = {...(map.get(id + F) ?? {})};
+            const fields = map.get(id + F);
+            const merged: Any = fields instanceof Y.Map ? null : {...(fields ?? {})};
             const nf: Any = n.f ?? {};
             const bf: Any = b!.f ?? {};
             for (const name of new Set([...Object.keys(nf), ...Object.keys(bf)])) {
                 if (!same(nf[name], bf[name])) {
-                    if (nf[name] === undefined) {
+                    if (fields instanceof Y.Map) {
+                        if (nf[name] === undefined) fields.delete(name);
+                        else put(fields, name, nf[name]);
+                    } else if (nf[name] === undefined) {
                         delete merged[name];
                     } else {
                         merged[name] = nf[name];
                     }
                 }
             }
-            put(map, id + F, Object.keys(merged).length ? merged : null);
+            if (merged) put(map, id + F, Object.keys(merged).length ? merged : null);
         }
         const nc = coreOf(n);
         const bc = coreOf(b!);

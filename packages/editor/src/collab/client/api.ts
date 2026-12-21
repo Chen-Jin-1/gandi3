@@ -533,17 +533,19 @@ export const signOut = (): void => {
     notifyAuth();
 };
 
+const expectedGeneration = (generation?: number): string => generation === undefined ? '' : `?generation=${generation}`;
+
 export const api = {
     me: () => request<Profile>('GET', '/api/me'),
     rooms: () => request<{rooms: RoomInfo[]}>('GET', '/api/rooms').then(r => r.rooms),
     createRoom: (name: string) => request<{room: RoomInfo}>('POST', '/api/rooms', {name}).then(r => r.room),
     room: (id: string) => request<RoomDetail>('GET', `/api/rooms/${id}`),
     renameRoom: (id: string, name: string) => request('PATCH', `/api/rooms/${id}`, {name}),
-    deleteRoom: (id: string) => request('DELETE', `/api/rooms/${id}`),
+    deleteRoom: (id: string, generation?: number) => request('DELETE', `/api/rooms/${id}${expectedGeneration(generation)}`),
     ticket: (id: string) => request<{ticket: string}>('POST', `/api/rooms/${id}/ticket`).then(r => r.ticket),
     document: (id: string) => request<Uint8Array>('GET', `/api/rooms/${id}/document`),
-    putDocument: (id: string, update: Uint8Array) =>
-        request<{generation: number}>('PUT', `/api/rooms/${id}/document`, update, {raw: true}),
+    putDocument: (id: string, update: Uint8Array, generation?: number) =>
+        request<{generation: number}>('PUT', `/api/rooms/${id}/document${expectedGeneration(generation)}`, update, {raw: true}),
     history: (id: string) => request<{history: HistoryEntry[]}>('GET', `/api/rooms/${id}/history`).then(r => r.history),
     restore: (id: string, hid: number) => request('POST', `/api/rooms/${id}/history/${hid}/restore`),
     createGroup: (id: string, name: string, perms: string[]) =>

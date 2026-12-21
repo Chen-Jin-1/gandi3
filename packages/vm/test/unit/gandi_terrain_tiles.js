@@ -188,6 +188,46 @@ test('跨瓦片集也算同一种（joinWith）：草地朝另一张图上的泥
     t.end();
 });
 
+test('同一形状按相邻地形区分左右过渡，存档重载后仍能随邻居重拼', t => {
+    const {Tileset} = require('../../src/engine/tilemap/tilemap');
+    for (const mode of ['edge', 'blob']) {
+        const right = mode === 'edge' ? 2 : 4;
+        const left = mode === 'edge' ? 8 : 64;
+        const both = left | right;
+        const tiles = {1: right, 2: both, 3: left, 4: right * 257, 5: both * 257, 6: left * 257,
+            7: both | (right << 8)};
+        const json = new Tileset({name: 'a', terrains: [{id: 'grass', mode, tiles, joinWith: ['dirt']}]}).toJSON();
+        const grass = new Tileset(json).terrains[0];
+        const set = sheet([grass]);
+        const dirt = makeCell(1, 1);
+        const grid = [0, dirt, 0, dirt, 0];
+        const read = (x, y) => y === 1 ? grid[x] || 0 : 0;
+        const lookup = cell => cell === dirt ? {tilesetId: 'dirt'} : null;
+        const paint = (points, on) => terrainEdits(read, set, grass, 0, points, on, {cols: 10, rows: 10}, false, lookup);
+        grass.outside = 'empty';
+        const edits = paint([[0, 1], [2, 1], [4, 1]], true);
+        t.same(edits.map(edit => edit[2]), [4, 5, 6], mode);
+        for (const [x, , cell] of edits) grid[x] = cell;
+        grid[1] = 2;
+        t.same(paint([[1, 1]], null), [[0, 1, 1], [2, 1, 7]], '左侧换回草地');
+        grid[1] = dirt;
+        grid[3] = 2;
+        t.same(paint([[3, 1]], null), [[2, 1, 2], [4, 1, 3]], '缺少左侧过渡时取普通横条');
+    }
+    t.end();
+});
+
+test('边角模式只在两条边都接通时匹配斜角过渡', t => {
+    const grass = makeTerrain({mode: 'blob', joins: [9], tiles: {1: 1, 2: 7, 3: 7 | (2 << 8)}});
+    const set = sheet([grass]);
+    const read = (x, y) => (x === 2 && y === 0 ? makeCell(9, 0) : 0);
+    const pickCentre = points => terrainEdits(read, set, grass, 0, points, true, {cols: 5, rows: 5})
+        .find(([x, y]) => x === 1 && y === 1)[2];
+    t.equal(pickCentre([[1, 1], [1, 0]]), 1);
+    t.equal(pickCentre([[1, 1], [1, 0], [2, 1]]), 3);
+    t.end();
+});
+
 test('格子里的值带着槽号', t => {
     const terrain = makeTerrain({id: 's', mode: 'edge'});
     terrain.tiles = {1: 0};

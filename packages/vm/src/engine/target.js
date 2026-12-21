@@ -380,7 +380,7 @@ class Target extends EventEmitter {
                 this.runtime.ioDevices.cloud.requestCreateVariable(newVariable);
             }
             this.variables[id] = newVariable;
-            this.runtime.invalidateCompiledInstances();
+            this.runtime.invalidateCompiledInstances(id);
             if (!isRemoteOperation) {
                 this.runtime.emitTargetVariablesChanged(this.originalTargetId,
                     [id, type, 'add', {name, value: newVariable.value, isCloud: newVariable.isCloud}]
@@ -582,7 +582,7 @@ class Target extends EventEmitter {
                 }
             }
             delete this.variables[id];
-            if (this.runtime) this.runtime.invalidateCompiledInstances();
+            if (this.runtime) this.runtime.invalidateCompiledInstances(id);
             if (!isRemoteOperation) {
                 this.runtime.emitTargetVariablesChanged(this.originalTargetId,
                     [id, deletedVariableType, 'delete', {name: deletedVariableName}]

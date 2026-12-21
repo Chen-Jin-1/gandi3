@@ -39,6 +39,7 @@ const defaultBuiltinExtensions = {
     gandiTilemap: () => require('../extensions/gandi_tilemap'),
     // Gandi: animation blocks; clips and state machines live in the engine store, see engine/animation
     gandiAnimation: () => require('../extensions/gandi_animation'),
+    gandiUI: () => require('../extensions/gandi_ui'),
     // Gandi: input actions; actions, bindings and groups live in runtime.input, see engine/input
     gandiInput: () => require('../extensions/gandi_input')
 };

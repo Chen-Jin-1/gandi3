@@ -96,6 +96,15 @@ const PluginBar: React.FC<{
         runtime.on('GANDI_INPUT_OPEN', open);
         return () => { runtime.off('GANDI_INPUT_OPEN', open); };
     }, [dock]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => {
+        const runtime = engine.vm.runtime;
+        const open = () => {
+            if (panelsIn(dock.layout).includes('costumes')) dock.activate('costumes');
+            else dock.openBeside('costumes', 'blocks', {activate: true});
+        };
+        runtime.on('GANDI_UI_OPEN', open);
+        return () => { runtime.off('GANDI_UI_OPEN', open); };
+    }, [dock]);
     const prefs = useBarPrefs();
     // 装上 / 卸掉引擎扩展时重画：装配页里有几页跟着它变（页签本身是内置的，一直在）
     const engineVersion = useEngine();

@@ -46,6 +46,8 @@ const hasOwnProperty = Object.prototype.hasOwnProperty;
  * @param {Set<string>} extensions Dependency accumulator
  */
 const addRigExtensionDependencies = (target, extensions) => {
+    if (target && target.extensionStorage && target.extensionStorage.gandiUI) extensions.add('gandiUI');
+    if (Array.isArray(target?.costumes) && target.costumes.some(c => c?.gandiUI?.version === 1)) extensions.add('gandiUI');
     const record = value => value && typeof value === 'object' && !Array.isArray(value);
     const rig = target && target.extensionStorage && target.extensionStorage['gandi3.engine'];
     if (!record(rig)) return;
@@ -552,6 +554,7 @@ const serializeCostume = function (costume) {
     if (typeof costume.libraryId === 'string') obj.libraryId = costume.libraryId;
     obj.assetId = costume.assetId;
     obj.name = costume.name;
+    if (costume.gandiUI?.version === 1) obj.gandiUI = costume.gandiUI;
     // 文件夹是独立字段，名字是纯名字；不认识它的编辑器只是看不到文件夹。没放进文件夹就不写
     if (typeof costume.folder === 'string' && costume.folder) obj.folder = costume.folder;
 
@@ -1905,6 +1908,9 @@ const parseScratchAssets = function (object, runtime, zip) {
         };
         // 资源库条目引用照抄，没有就不写这个键（不写 null）：装载完重建时按 md5 补上
         if (typeof costumeSource.libraryId === 'string') costume.libraryId = costumeSource.libraryId;
+        if (costumeSource.gandiUI?.version === 1 && Array.isArray(costumeSource.gandiUI.nodes)) {
+            costume.gandiUI = costumeSource.gandiUI;
+        }
         if (typeof costumeSource.folder === 'string' && normalizePath(costumeSource.folder)) {
             costume.folder = normalizePath(costumeSource.folder);
         }
@@ -2585,6 +2591,10 @@ const deserializeGandiForScene = function (gandiJson, runtime, zip) {
 const deserialize = async function (json, runtime, zip, isSingleSprite, options) {
     await checkPlatformCompatibility(json, runtime);
     options?.guard?.();
+    if (!isSingleSprite && Array.isArray(json.customFonts) && runtime.storage) {
+        await runtime.fontManager.loadUI(json.customFonts, zip, options && options.guard);
+        options?.guard?.();
+    }
 
     // 引擎三件套的旧扩展 id（WitCat…）在一切读取之前换成新的
     renameLegacyEngineIds(json);

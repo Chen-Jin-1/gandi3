@@ -10,7 +10,7 @@ import {
     type MapObject, type Terrain, type Tilemap, type TileLayer, type TilemapStore, type Tileset
 } from './api';
 import {polygonOf, tracePolygon} from './shapes';
-import {markColour, tileRect} from './editor/thumbs';
+import {drawTileImage, markColour} from './editor/thumbs';
 import {
     Stroke, brushFor, floodCells, lineCells, stampCell, stampFromCells, type Brush
 } from './edit';
@@ -479,9 +479,7 @@ const MapView: React.FC<MapViewProps> = props => {
         if (flip & 4) {
             c.transform(0, 1, 1, 0, 0, 0);
         }
-        // 原图上的那一片连着格子之间的留空（tileRect 算好了），画的大小不算留空
-        const [sx, sy, sw, sh] = tileRect(tileset, index);
-        c.drawImage(tileset.image, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
+        drawTileImage(c, tileset, index, -dw / 2, -dh / 2, dw, dh);
         c.restore();
     };
 

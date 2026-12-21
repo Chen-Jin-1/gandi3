@@ -957,6 +957,21 @@ const SettingsDialog: React.FC<{onClose: () => void; initialSection?: Section}> 
                         {isDesktopClient && showing('client') ? (
                             <div data-settings-section="client">
                                 {sectionTitle('client')}
+                                {clientBridge()?.windowControls ? (
+                                    <Row
+                                        label={t('主窗口标题栏')}
+                                        hint={t('独立标题栏在工具栏上方显示作品名、保存状态和置顶按钮。')}
+                                    >
+                                        <Select
+                                            value={settings.desktopSeparateTitleBar ? 'separate' : 'integrated'}
+                                            options={[
+                                                {value: 'integrated', label: t('内置标题栏')},
+                                                {value: 'separate', label: t('独立标题栏')}
+                                            ]}
+                                            onChange={value => setSetting('desktopSeparateTitleBar', value === 'separate')}
+                                        />
+                                    </Row>
+                                ) : null}
                                 {clientBridge()?.desktopUpdate ? <DesktopUpdateSettings /> : null}
                                 {clientBridge()?.tearOffWindow ? (
                                     <>

@@ -86,6 +86,7 @@ export const setStageSize = (width: number, height: number): void => {
  * 算 —— 两处各算一遍的话,总有一天会有一处忘了改。
  */
 export const stageRect = (doc: Doc): Rect => {
+    if (doc.frame) return doc.frame;
     const res = doc.bitmapResolution ?? 1;
     const width = STAGE_W * res;
     const height = STAGE_H * res;

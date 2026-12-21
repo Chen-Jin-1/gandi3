@@ -10,6 +10,7 @@ import React, {useEffect, useState} from 'react';
 import {t, tm} from '@/i18n';
 import {engine} from '@/vm/engine';
 import {inputRuntime, lang, useInputRevision, type Binding, type Config, type Device} from './model';
+import {guardMouseNavigation} from './mouseButtons';
 import './stage-input.css';
 
 const COLUMNS: {device: Device; label: string}[] = [
@@ -104,6 +105,7 @@ const KeySettings: React.FC = () => {
             }
             e.preventDefault();
             e.stopImmediatePropagation();
+            guardMouseNavigation(e);
             cur.onMouseButton(e.button, true);
             cur.onMouseButton(e.button, false);
         };

@@ -19,6 +19,7 @@ import {LEGACY_FRAMERATE, NEW_PROJECT_FRAMERATE} from './projectSettings';
 import {syncCanvasExtensionsToStage, watchHqForCanvasExtensions} from './canvasExtensionHq';
 import VM from 'scratch-vm';
 import Renderer from 'scratch-render';
+import {attachPixelCollision} from '../worker-runtime/pixelCollision';
 import ScratchStorage from 'scratch-storage';
 import {installDataUriCache} from './dataUriCache';
 import AudioEngine from 'scratch-audio';
@@ -270,6 +271,7 @@ class Engine {
         // the middle of a running project.
         this.vm.setCCWAPI(makeCcwAPI(this.vm));
         installTranslateNotice(this.vm.runtime);
+        this.installIdleCompiler();
         // Whoever changes the stage's size -- a setting, or a project bringing
         // its own -- the runtime is where it lands; see takeStageSize.
         /*
@@ -325,6 +327,7 @@ class Engine {
         this.canvasParking.className = 'stage-parking';
         this.canvasParking.appendChild(this.canvas);
         this.renderer = new Renderer(this.canvas);
+        attachPixelCollision(this.renderer);
         this.renderer.setLayerGroupOrdering(['background', 'video', 'pen', 'sprite']);
         // 没有 ImageDecoder 的浏览器里，舞台上的 GIF 造型用帧编辑同一个解码器解开（见渲染器的 MediaSkin）
         const decoders = (this.renderer as unknown as {mediaDecoders?: {gif: unknown}}).mediaDecoders;
@@ -552,7 +555,9 @@ class Engine {
             return;
         }
         try {
+            this.renderer?.disposeGpuPixels?.();
             this.renderer = new Renderer(this.canvas);
+            attachPixelCollision(this.renderer);
             this.renderer.setLayerGroupOrdering(['background', 'video', 'pen', 'sprite']);
         // 没有 ImageDecoder 的浏览器里，舞台上的 GIF 造型用帧编辑同一个解码器解开（见渲染器的 MediaSkin）
         const decoders = (this.renderer as unknown as {mediaDecoders?: {gif: unknown}}).mediaDecoders;
@@ -902,6 +907,41 @@ class Engine {
         } catch (error) {
             console.error('Redrawing the stage failed:', error);
         }
+    }
+
+    // 装载或编辑结束后分片准备下一次运行。绿旗、切作品、再次编辑都放弃旧游标。
+    private installIdleCompiler(): void {
+        if (typeof window.requestIdleCallback !== 'function') return;
+        const runtime = this.vm.runtime;
+        let timer: number | undefined;
+        let idle: number | undefined;
+        const cancel = () => {
+            if (timer !== undefined) window.clearTimeout(timer);
+            if (idle !== undefined) window.cancelIdleCallback(idle);
+            timer = idle = undefined;
+        };
+        const schedule = () => {
+            cancel();
+            if (!runtime.compilerOptions.enabled || runtime.isPlayerOnly || runtime.threads.length) return;
+            timer = window.setTimeout(() => {
+                timer = undefined;
+                const jobs = runtime.idleCompile();
+                const step = (deadline: IdleDeadline) => {
+                    idle = undefined;
+                    const end = performance.now() + 3;
+                    while (deadline.timeRemaining() >= 2 && performance.now() < end) {
+                        if (jobs.next().done) return;
+                    }
+                    idle = window.requestIdleCallback(step);
+                };
+                idle = window.requestIdleCallback(step);
+            }, 400);
+        };
+        this.vm.on('PROJECT_LOADING', cancel);
+        runtime.on('PROJECT_START', cancel);
+        runtime.on('PROJECT_LOADED', schedule);
+        runtime.on('PROJECT_CHANGED', schedule);
+        runtime.on('COMPILER_OPTIONS_CHANGED', schedule);
     }
 
     /**
@@ -1593,6 +1633,7 @@ class Engine {
     }
 
     dispose(): void {
+        this.renderer?.disposeGpuPixels?.();
         this.vm.stopAll();
     }
 }

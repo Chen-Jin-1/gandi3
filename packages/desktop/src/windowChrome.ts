@@ -29,6 +29,14 @@ const NON_DRAG_SELECTOR = [
 ].join(', ');
 
 const STYLE = `
+html[data-desktop-frameless] {
+    --g-win-button-width: calc(44px * var(--g-ui, 1));
+    --g-win-gap: calc(18px * var(--g-ui, 1));
+    --g-win-inset: calc(3 * var(--g-win-button-width) + 2 * var(--g-win-gap));
+}
+html[data-desktop-frameless]:has(.desktop-titlebar) {
+    --g-titlebar-height: clamp(26px, calc(32px * var(--g-ui, 1)), 40px);
+}
 .gandi-win-chrome {
     position: fixed;
     top: 0;
@@ -36,15 +44,25 @@ const STYLE = `
     z-index: 2147483640;
     display: inline-flex;
     align-items: stretch;
-    height: calc(46px * var(--g-ui, 1));
+    height: var(--g-titlebar-height, calc(46px * var(--g-ui, 1)));
     pointer-events: auto;
     user-select: none;
+}
+.gandi-win-chrome::before {
+    content: '';
+    position: absolute;
+    right: calc(100% + var(--g-win-gap));
+    top: 25%;
+    height: 50%;
+    width: 1px;
+    background: var(--g-line-strong, #525967);
+    pointer-events: none;
 }
 .gandi-win-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: calc(44px * var(--g-ui, 1));
+    width: var(--g-win-button-width);
     height: 100%;
     padding: 0;
     color: var(--g-text-dim, #b8bec8);
@@ -60,9 +78,16 @@ html[data-boot-theme='light'] .gandi-win-btn:hover { color: var(--g-text, #11141
 .gandi-win-btn:focus-visible { outline: 2px solid var(--g-accent, #4c97ff); outline-offset: -2px; }
 .gandi-win-btn.is-close:hover { color: #fff; background: #e81123; }
 .gandi-win-btn.is-close:active { color: #fff; background: #c50f1f; }
-html[data-desktop-frameless] .dock-maximised-head { padding-right: calc(144px * var(--g-ui, 1)); }
-html[data-desktop-frameless] .stage-panel.is-fullscreen .stage-toolbar {
-    padding-right: max(calc(144px * var(--g-ui, 1)), calc((100% - var(--stage-shown-w, 100%)) / 2 + 16px));
+html[data-desktop-frameless]:not(:has(.desktop-titlebar)) .dock-maximised-head { padding-right: var(--g-win-inset); }
+html[data-desktop-frameless]:not(:has(.desktop-titlebar)) .stage-panel.is-fullscreen .stage-toolbar {
+    padding-right: max(var(--g-win-inset), calc((100% - var(--stage-shown-w, 100%)) / 2 + 16px));
+}
+/* 最大化面板和舞台全屏都固定在视口上，独立标题栏要留在它们上方。 */
+html[data-desktop-frameless]:has(.desktop-titlebar) :is(.stage-panel.is-fullscreen, .dock-maximised-head) {
+    top: var(--g-titlebar-height);
+}
+html[data-desktop-frameless]:has(.desktop-titlebar) :is(.dock-body, .dock-float-body).is-maximised {
+    top: calc(var(--g-titlebar-height) + 32px * var(--g-ui, 1));
 }
 `;
 
@@ -165,11 +190,10 @@ export const installWindowChrome = (): void => {
     void syncMax();
     void appWindow.onResized(() => { void syncMax(); });
 
-    // 顶部一条（编辑器顶栏的高度；顶栏还没画出来时按 46px）的空白处按下：拖窗口，双击最大化。
+    // 拖动和双击只在三键所在的那一行生效。
     // 捕获阶段拦，加载遮罩、设置弹窗之类盖在上面时也照样能拖。
     const topBarHeight = (): number => {
-        const bar = document.querySelector('.app-bar');
-        const h = bar?.getBoundingClientRect().height ?? 0;
+        const h = chrome.getBoundingClientRect().height;
         if (h > 0) return h;
         const ui = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--g-ui')) || 1;
         return 46 * ui;

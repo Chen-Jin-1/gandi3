@@ -188,15 +188,13 @@ const GeneratorFunction = Object.getPrototypeOf(function* () {}).constructor;
 const SHARED_SCENE_ID = '*';
 
 /**
- * Whether what a compiled factory looks up on this target depends on which scene is in front. A target of a
- * scene sees that scene's stage whatever is showing; a sprite shared by every scene (or one not yet placed in
- * a scene) sees the front one, so its kept functions could belong to another scene. Those are not kept.
- * @param {Target} target The target.
- * @returns {boolean} True when the target's compiled functions may be kept and reused.
+ * 跨场景角色的工厂捕获前台舞台，只留最近一次绑定，避免缓存所有访问过的场景。
+ * @param {Target} target 执行脚本的角色。
+ * @returns {?Target} 需要校验的前台舞台，归属固定场景时为 null。
  */
-const sceneIndependent = target => {
+const foregroundBinding = target => {
     const sceneId = target.sceneId;
-    return typeof sceneId === 'string' && sceneId !== SHARED_SCENE_ID;
+    return typeof sceneId === 'string' && sceneId !== SHARED_SCENE_ID ? null : target.runtime.getForegroundStage();
 };
 const FINISHED = Object.freeze({value: undefined, done: true});
 
@@ -222,10 +220,11 @@ class RunOnce {
 /**
  * A thread is a running stack context and all the metadata needed.
  * @param {?string} firstBlock First block to execute in the thread.
+ * @param {boolean} [start] 直接为将要调度的线程建首帧，探针和预编译仍用空栈。
  * @constructor
  */
 class Thread {
-    constructor (firstBlock) {
+    constructor (firstBlock, start = false) {
         /**
          * ID of top block of the thread
          * @type {!string}
@@ -237,13 +236,13 @@ class Thread {
          * the block is pushed onto the stack so we know where to exit.
          * @type {Array.<string>}
          */
-        this.stack = [];
+        this.stack = start ? [firstBlock] : [];
 
         /**
          * Stack frames for the thread. Store metadata for the executing blocks.
          * @type {Array.<_StackFrame>}
          */
-        this.stackFrames = [];
+        this.stackFrames = start ? [_StackFrame.create(false)] : [];
 
         /**
          * Status of the thread, one of three states (below)
@@ -337,9 +336,10 @@ class Thread {
         // compiler data
         // these values only make sense if isCompiled == true
         this.timer = null;
+        this.sleepDuration = 0;
         /**
-         * The thread's generator.
-         * @type {Generator}
+         * 同步入口直接保存函数，异步入口保存生成器。
+         * @type {Generator|Function}
          */
         this.generator = null;
         /**
@@ -469,15 +469,19 @@ class Thread {
             return target._lastRecord;
         }
         let records = target._scriptRecords;
-        if (!records || target._scriptRecordsOf !== target.id) {
-            records = target._scriptRecords = new Map();
+        // 许多克隆体只启动一个脚本。第二个不同的脚本出现时再建表，保留第一个记录的身份。
+        if (target._scriptRecordsOf !== target.id) {
+            records = target._scriptRecords = null;
             target._scriptRecordsOf = target.id;
+        } else if (!records && target._lastRecord) {
+            records = target._scriptRecords = new Map();
+            records.set(target._lastRecordTop, target._lastRecord);
         }
-        let record = records.get(topBlock);
+        let record = records ? records.get(topBlock) : undefined;
         if (record === undefined) {
             // & should never appear in any IDs, so we can use it as a separator
             record = {id: `${target.id}&${topBlock}`, instance: null, live: null, liveEpoch: -1, edge: null};
-            records.set(topBlock, record);
+            if (records) records.set(topBlock, record);
         }
         target._lastRecordTop = topBlock;
         target._lastRecord = record;
@@ -893,7 +897,8 @@ class Thread {
         const target = this.target;
         const instance = Thread.scriptRecord(target, this.topBlock).instance;
         if (!instance || instance.result !== result || instance.variables !== target.variables ||
-            instance.epoch !== target.runtime.compiledInstanceEpoch || instance.sceneId !== target.sceneId) {
+            !target.runtime.canKeepBindings(instance) || instance.sceneId !== target.sceneId ||
+            instance.foreground !== foregroundBinding(target)) {
             return false;
         }
         const owner = instance.owner;
@@ -908,8 +913,8 @@ class Thread {
         instance.owner = this;
         this._instance = instance;
         this.procedures = instance.procedures;
-        this.generator = instance.startsGenerator ? instance.start() : new RunOnce(instance.start);
-        this.loopBody = null;
+        this.generator = instance.startsGenerator ? instance.start() : instance.start;
+        this.loopBody = instance.start.repeatEntry ? instance.start : null;
         return true;
     }
 
@@ -922,12 +927,12 @@ class Thread {
     instantiate (result, reusable) {
         const target = this.target;
         const runtime = target.runtime;
-        const record = reusable && Thread.reuseCompiledInstances && sceneIndependent(target) ?
+        const record = reusable && Thread.reuseCompiledInstances ?
             Thread.scriptRecord(target, this.topBlock) : null;
 
         const procedures = {};
         const rebinds = [];
-        for (const procedureCode of Object.keys(result.procedures)) {
+        for (const procedureCode of result.bindings || Object.keys(result.procedures)) {
             const fn = result.procedures[procedureCode](this);
             procedures[procedureCode] = fn;
             if (fn.rebind) rebinds.push(fn.rebind);
@@ -936,8 +941,8 @@ class Thread {
         if (start.rebind) rebinds.push(start.rebind);
         const startsGenerator = start instanceof GeneratorFunction;
         this.procedures = procedures;
-        this.generator = startsGenerator ? start() : new RunOnce(start);
-        this.loopBody = null;
+        this.generator = startsGenerator ? start() : start;
+        this.loopBody = start.repeatEntry ? start : null;
         if (record) {
             record.instance = this._instance = {
                 result,
@@ -945,6 +950,7 @@ class Thread {
                 compiledScripts: this.blockContainer._cache.compiledScripts,
                 variables: target.variables,
                 sceneId: target.sceneId,
+                foreground: foregroundBinding(target),
                 epoch: runtime.compiledInstanceEpoch,
                 owner: this,
                 procedures,
@@ -964,6 +970,12 @@ class Thread {
      * A thread that is still running (it stopped everything from inside) keeps its functions.
      */
     releaseCompiledInstance () {
+        // 普通编译脚本从不走解释器的 popStack。等离开调度表再归还首帧，
+        // 运行中的重入、扩展和异步过程仍按原生命周期处理。
+        if (!this.executing && this.compileResult && this.compileResult.variableIds &&
+            this.stack.length === 0 && this.stackFrames.length === 1 && _stackFrameFreeList.length < 4096) {
+            _StackFrame.release(this.stackFrames.pop());
+        }
         const instance = this._instance;
         if (instance === null || this.executing) return;
         this._instance = null;
@@ -998,7 +1010,7 @@ class Thread {
         // the same object (Blocks.resetCache replaces it on any change). Skips two dictionary lookups.
         if (!this.stackClick && Thread.reuseCompiledInstances) {
             const instance = Thread.scriptRecord(this.target, this.topBlock).instance;
-            if (instance && instance.blocks === this.blockContainer &&
+            if (instance && !instance.result.invalidated && instance.blocks === this.blockContainer &&
                 instance.compiledScripts === this.blockContainer._cache.compiledScripts &&
                 this.reuseInstance(instance.result, true, stealFrom)) {
                 this.finishCompile(instance.result);
@@ -1021,6 +1033,11 @@ class Thread {
         }
 
         const reusable = canCache && blocks === this.blockContainer;
+        if (cachedResult && cachedResult.value.startingFunction.direct) {
+            this.generator = cachedResult.value.startingFunction.direct;
+            this.finishCompile(cachedResult.value);
+            return;
+        }
         if (cachedResult && this.reuseInstance(cachedResult.value, reusable, stealFrom)) {
             this.finishCompile(cachedResult.value);
             return;
@@ -1084,7 +1101,8 @@ class Thread {
             }
         }
 
-        this.instantiate(result, reusable);
+        if (result.startingFunction.direct) this.generator = result.startingFunction.direct;
+        else this.instantiate(result, reusable);
         this.finishCompile(result);
     }
 

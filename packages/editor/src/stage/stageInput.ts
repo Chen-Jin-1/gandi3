@@ -1,6 +1,8 @@
 import {engine} from '@/vm/engine';
+import {guardMouseNavigation} from '../input/mouseButtons';
 import {getSettings} from '@/settings';
 import {useEditorDragStyle} from './fullscreen';
+import {installField} from '@/gameUI/input';
 
 /**
  * Everything the stage does with the pointer and the keyboard.
@@ -184,6 +186,8 @@ export const attachStageInput = (
      */
     const doc = canvas.ownerDocument;
     const win = doc.defaultView ?? window;
+    const removeField = installField(canvas, vm.runtime);
+    const gameUI = () => (vm.runtime as Any).gameUI;
     let rect: Rect = {top: 0, left: 0, width: 1, height: 1};
     /** 画布被转过、缩过时，屏幕坐标换回画布版面的逆变换和包围盒中心；见 screenTransformOf。 */
     let inverse: DOMMatrix | null = null;
@@ -452,6 +456,28 @@ export const attachStageInput = (
         clearDragCanvas();
     };
 
+    // 每根手指单独捕获。界面占用的手势从按下到抬起都不交给角色拖动和鼠标设备。
+    const uiTouches = new Set<number>();
+    const uiTouch = (event: TouchEvent): boolean => {
+        const ui = gameUI();
+        if (!ui) return false;
+        const action = event.type === 'touchstart' ? 'down' : event.type === 'touchmove' ?
+            'move' : event.type === 'touchcancel' ? 'cancel' : 'up';
+        let all = true;
+        for (const finger of Array.from(event.changedTouches)) {
+            const id = finger.identifier + 1;
+            if (action !== 'down' && !uiTouches.has(id)) {
+                all = false;
+                continue;
+            }
+            const [x, y] = toCanvas(finger.clientX, finger.clientY);
+            const used = ui.pointer(action, x / rect.width, y / rect.height, id);
+            if (action === 'down' && used) uiTouches.add(id);
+            if (action === 'up' || action === 'cancel') uiTouches.delete(id);
+            if (!used) all = false;
+        }
+        return all;
+    };
     const onMouseMove = (e: MouseEvent | TouchEvent): void => {
         /*
          * 每次都重新量画布在哪。
@@ -467,12 +493,15 @@ export const attachStageInput = (
         if (!rectFresh) {
             updateRect();
         }
+        if ('touches' in e && uiTouch(e)) return;
         const point = pointOf(e);
         if (!point) {
             return;
         }
         const at: [number, number] = point;
 
+        if (!mouseDown && !('touches' in e) &&
+            gameUI()?.pointer('move', at[0] / rect.width, at[1] / rect.height)) return;
         if (mouseDown && !dragging && mouseDownPosition) {
             const distance = Math.sqrt(
                 Math.pow(at[0] - mouseDownPosition[0], 2) +
@@ -518,6 +547,7 @@ export const attachStageInput = (
 
     const onMouseUp = (e: MouseEvent | TouchEvent): void => {
         updateRect();
+        if ('touches' in e && uiTouch(e)) return;
         const point = pointOf(e);
         if (!point) {
             return;
@@ -526,6 +556,8 @@ export const attachStageInput = (
             touchId = null;
         }
         const at: [number, number] = point;
+        if (!('touches' in e) && e.button === 0 &&
+            gameUI()?.pointer('up', at[0] / rect.width, at[1] / rect.height)) return;
         cancelHold();
         mouseDown = false;
         mouseDownPosition = null;
@@ -552,6 +584,10 @@ export const attachStageInput = (
          * 那扇窗自己的 TouchEvent 类，拿主窗口的类去比永远是假。
          */
         const touch = 'touches' in e;
+        if (touch && uiTouch(e)) {
+            e.preventDefault();
+            return;
+        }
         if (touch) {
             const fingers = (e as TouchEvent).changedTouches;
             // 已经有一根手指按着舞台：后来的手指不算（作品只有一个鼠标），也别让它拖动页面。
@@ -566,6 +602,13 @@ export const attachStageInput = (
             return;
         }
         const at: [number, number] = point;
+        if (!touch && mouse.button === 0 &&
+            gameUI()?.pointer('down', at[0] / rect.width, at[1] / rect.height)) {
+            e.preventDefault();
+            if (gameUI()?.field == null) (doc.activeElement as HTMLElement | null)?.blur?.();
+            return;
+        }
+        if (!touch && vm.runtime.input?.active) guardMouseNavigation(mouse);
         if (mouse.button === 0 || touch) {
             mouseDownTimeout = win.setTimeout(() => startDrag(at[0], at[1]), DRAG_HOLD);
             mouseDownPosition = at;
@@ -591,6 +634,14 @@ export const attachStageInput = (
     };
 
     const onWheel = (e: WheelEvent): void => {
+        if (gameUI()) {
+            updateRect();
+            const [x, y] = toCanvas(e.clientX, e.clientY);
+            if (gameUI().wheel(e.deltaY, x / rect.width, y / rect.height)) {
+                e.preventDefault();
+                return;
+            }
+        }
         vm.postIOData('mouseWheel', {deltaX: e.deltaX, deltaY: e.deltaY});
     };
 
@@ -607,6 +658,8 @@ export const attachStageInput = (
         }
         updateRect();
         const [x, y] = toCanvas(e.clientX, e.clientY);
+        const ui = gameUI()?.current;
+        if (ui && (ui.modal || ui.pick(x / rect.width * ui.width, y / rect.height * ui.height))) return;
         const drawableId = renderer()?.pick(x, y);
         if (drawableId === null || drawableId === undefined) {
             return;
@@ -628,7 +681,7 @@ export const attachStageInput = (
     doc.addEventListener('touchcancel', onMouseUp);
     canvas.addEventListener('mousedown', onMouseDown);
     canvas.addEventListener('touchstart', onMouseDown, {passive: false});
-    canvas.addEventListener('wheel', onWheel, {passive: true});
+    canvas.addEventListener('wheel', onWheel, {passive: false});
     canvas.addEventListener('dblclick', onDoubleClick);
     canvas.addEventListener('contextmenu', onContextMenu);
     win.addEventListener('resize', updateRect);
@@ -649,6 +702,7 @@ export const attachStageInput = (
 
     return () => {
         watcher.disconnect();
+        removeField();
         if (rectFrame !== 0) {
             win.cancelAnimationFrame(rectFrame);
             rectFrame = 0;
@@ -718,6 +772,10 @@ export const attachKeyboardInput = (doc: Document = document): (() => void) => {
         if (!loose(e)) {
             return;
         }
+        if ((vm.runtime as Any).gameUI?.key(e.key, e.shiftKey)) {
+            e.preventDefault();
+            return;
+        }
         post(e, true);
         if (e.keyCode === 32 || (e.keyCode >= 37 && e.keyCode <= 40)) {
             e.preventDefault();
@@ -762,6 +820,7 @@ export const attachKeyboardInput = (doc: Document = document): (() => void) => {
     // Alt+Tab and browser function keys can transfer focus without a keyup.
     const win = doc.defaultView;
     const releaseKeys = (): void => {
+        (vm.runtime as Any).gameUI?.blur();
         vm.runtime.ioDevices.keyboard.resetKeyPressedCache();
         // 输入系统的动作各发一次「松开」，切出窗口再回来角色不会一直往前走
         vm.runtime.input?.releaseAll();

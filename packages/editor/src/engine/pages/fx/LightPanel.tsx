@@ -60,6 +60,7 @@ export const LightPanel: React.FC<{
         m.setItem(refv, patch, {key: `fx:light:${refv.spriteId ?? 'scene'}:${refv.id}:${field}`, label});
     const spot = d.type === 'spot';
     const off = d.on === false || readOnly;
+    const grouped = Boolean(String(d.lightGroup ?? '').trim());
     const preset = m.presets().find(p => Object.entries(p.patch).every(([k, v]) => d[k] === v));
     const words = m.lightingModel()?.words?.(m.viewOf());
     const anchors = owner ? m.anchorsOf(owner) : [];
@@ -74,6 +75,12 @@ export const LightPanel: React.FC<{
                         <span className="p2-select-value">{preset ? t(preset.label) : t('自定义')}</span>
                         <LuChevronDown size={12} className="p2-select-chev" />
                     </button>
+                </Row>
+                <Row label={t('灯组')} {...st(['lightGroup'])} title={t('留空照亮所有对象。填入组名后，在角色的光照接收里调整该组的比例。')}>
+                    <input className="fx-name-input" aria-label={t('灯组')} value={String(d.lightGroup ?? '')}
+                        placeholder={t('全部对象')} disabled={readOnly}
+                        onChange={e => set({lightGroup: e.target.value}, 'lightGroup', t('修改灯组'))}
+                        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
                 </Row>
                 <Row label={t('类型')} off={off}>
                     <Segmented
@@ -130,8 +137,8 @@ export const LightPanel: React.FC<{
                         <Num value={num(d, 'falloff', 1)} min={0} max={4} hard={[0, 16]} step={0.1} disabled={readOnly}
                             onChange={v => set({falloff: v}, 'falloff', t('调整衰减'))} />
                     </Row>
-                    <Row label={t('光晕')} off={off}>
-                        <Num value={num(d, 'halo', 60)} min={0} max={300} hard={[0, 800]} suffix="%" disabled={readOnly}
+                    <Row label={t('光晕')} off={off || grouped} title={grouped ? t('分组灯不产生全屏光晕') : undefined}>
+                        <Num value={num(d, 'halo', 60)} min={0} max={300} hard={[0, 800]} suffix="%" disabled={readOnly || grouped}
                             onChange={v => set({halo: v}, 'halo', t('调整光晕'))} />
                     </Row>
                     <Row label={t('光源高度')} off={off} title={words?.lightHeight?.hint ? t(words.lightHeight.hint) : undefined}>

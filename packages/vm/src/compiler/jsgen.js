@@ -565,6 +565,8 @@ class JSGenerator {
          * @type {Map<string, {variant: string, bound: Array<[number, *]>}>}
          */
         this.specRequests = new Map();
+        this.variableIds = new Set();
+        this.calledProcedures = new Set();
 
         /**
          * @type {Object.<string, VariableInput>}
@@ -738,10 +740,10 @@ class JSGenerator {
      */
     procedureReference (node, data, inputs) {
         const base = `thread.procedures["${sanitize(node.variant)}"]`;
-        if (!JSGenerator.specialization || !data || data.stack === null) return base;
+        if (!JSGenerator.specialization || !data || data.stack === null) return this.genericReference(node.variant, base);
         // Recursion keeps its generic form.
-        if (data.procedureCode === this.script.procedureCode) return base;
-        if (data.dependedProcedures.includes(node.variant)) return base;
+        if (data.procedureCode === this.script.procedureCode) return this.genericReference(node.variant, base);
+        if (data.dependedProcedures.includes(node.variant)) return this.genericReference(node.variant, base);
         const bound = [];
         for (let i = 0; i < inputs.length && i < data.arguments.length; i++) {
             const input = inputs[i];
@@ -749,13 +751,14 @@ class JSGenerator {
                 bound.push([i, input.constantValue]);
             }
         }
-        if (bound.length === 0) return base;
+        if (bound.length === 0) return this.genericReference(node.variant, base);
         const key = `${node.variant}#${JSON.stringify(bound)}`;
         if (!data.specializationKeys) data.specializationKeys = new Set();
         if (!data.specializationKeys.has(key)) {
-            if (data.specializationKeys.size >= JSGenerator.SPECIALIZE_MAX_VARIANTS) return base;
+            if (data.specializationKeys.size >= JSGenerator.SPECIALIZE_MAX_VARIANTS) return this.genericReference(node.variant, base);
             data.specializationKeys.add(key);
         }
+        this.calledProcedures.add(key);
         this.specRequests.set(key, {variant: node.variant, bound});
         return `thread.procedures["${sanitize(key)}"]`;
     }
@@ -1682,6 +1685,35 @@ class JSGenerator {
             const index = this.localVariables.next();
             const labels = this.openLoop(node.do);
             this.source += `var ${index} = 0; `;
+            if (this.kernels && this.isWarp && !labels) {
+                const kernel = require('./numeric-loop').counted(node, this.target.runtime.compilerOptions.numericBackend);
+                if (kernel) {
+                    const left = this.localVariables.next();
+                    this.generateKernel(kernel, left, `var ${left} = ${Number(node.count.value)}`, index);
+                } else if (node.count.kind === 'list.length') {
+                    const map = require('./numeric-loop').listMap(node, this.target.runtime.compilerOptions.numericBackend, this.target.runtime.numericWorkers);
+                    if (map) {
+                        const fn = '$kernels[' + (this.kernels.push(map) - 1) + ']';
+                        const list = this.referenceVariable(node.count.list);
+                        const counter = this.referenceVariable(node.variable);
+                        const end = this.localVariables.next();
+                        this.source += `while (${counter}._slot && ${list}.value.length - ${index} >= 32) {\n`;
+                        // Independent numeric maps can cross several 100-item timer windows. Check
+                        // the warp clock immediately after every such bounded segment.
+                        const chunk = this.warpTimer && !map.parallel ? 'stuckCounter' : 4096;
+                        this.source += `var ${end} = Math.min(${index} + ${chunk}, ${list}.value.length);\n`;
+                        this.source += `if (!${fn}(${list}.value, ${index}, ${end})) break;\n`;
+                        this.source += `${list}._monitorUpToDate = false;\n`;
+                        if (this.warpTimer && !map.parallel) this.source += `stuckCounter -= ${end} - ${index};\n`;
+                        this.source += `${counter}.value = ${index} = ${end};\n`;
+                        if (this.warpTimer) {
+                            this.source += map.parallel ? 'if (checkWarpTime()) yield;\n' :
+                                'if (stuckCounter === 0 && checkWarpTime()) yield;\n';
+                        }
+                        this.source += '}\n';
+                    }
+                }
+            }
             if (labels) this.source += `${labels.loop}: `;
             this.source += `while (${index} < ${this.descendInput(node.count).asNumber()}) { `;
             this.source += `${index}++; `;
@@ -1731,7 +1763,50 @@ class JSGenerator {
             const times = this.descendInput(node.times).asNumber();
             const profiles = this.target.runtime.compilerLoopProfiles;
             let init = `var ${i} = ${times}`;
-            if (profiles && ExtensionCompile.enabled && this.isWarp && !labels) {
+            if (this.kernels && this.isWarp && !labels && this.target.runtime.compilerOptions.numericBackend !== 'off') {
+                const item = node.do && node.do.length === 1 && node.do[0];
+                if (item && item.kind === 'var.set' && !item.variable.isCloud && !item.variable.numeric &&
+                    item.value.kind === 'op.join' && item.value.left.kind === 'var.get' &&
+                    item.value.left.variable.id === item.variable.id && item.value.left.variable.scope === item.variable.scope &&
+                    item.value.right.kind === 'constant') {
+                    // 连续追加字面量。让步后重新读取变量，遇到非字符串时从剩余次数回到原循环。
+                    const v = this.referenceVariable(item.variable) + '.value';
+                    const suffix = this.descendInput(item.value.right).asString();
+                    const n = this.localVariables.next();
+                    this.source += `${init};\nif (${i} >= 32 && ${i} <= 2147483647 && Number.isInteger(${i})) {\n`;
+                    this.source += `while (${i} > 0 && typeof ${v} === 'string' && ${v}.length + ${suffix}.length * ${i} <= 16777216) {\n`;
+                    this.source += `var ${n} = ${this.warpTimer ? 'Math.min(stuckCounter,' + i + ')' : i};\n`;
+                    this.source += `${v} += ${suffix}.repeat(${n}); ${i} -= ${n};\n`;
+                    if (this.warpTimer) this.source += `if ((stuckCounter -= ${n}) === 0 && checkWarpTime()) yield;\n`;
+                    this.source += '}\n}\n';
+                    init = '';
+                }
+                if (item && item.kind === 'list.add' && !item.list.isCloud && item.item.kind === 'constant' &&
+                    Number.isFinite(Number(item.item.value))) {
+                    const list = this.referenceVariable(item.list);
+                    const value = this.descendInput(item.item).asSafe();
+                    const n = this.localVariables.next();
+                    // 同值连续追加，分批写入；让步前同步列表监视器。
+                    this.source += `${init};\nif (${i} >= 64 && ${i} <= 2147483647 && Number.isInteger(${i})) {\n`;
+                    this.source += `do { var ${n} = ${this.warpTimer ? 'Math.min(stuckCounter,' + i + ')' : i};\n`;
+                    this.source += `${i} -= ${n};\n`;
+                    if (this.warpTimer) this.source += `stuckCounter -= ${n};\n`;
+                    this.source += `for (; ${n} >= 8; ${n} -= 8) ${list}.value.push(${Array(8).fill(value).join(',')});\n`;
+                    this.source += `while (${n}-- > 0) ${list}.value.push(${value});\n`;
+                    this.source += `${list}._monitorUpToDate = false;\n`;
+                    if (this.warpTimer) this.source += 'if (stuckCounter === 0 && checkWarpTime()) yield;\n';
+                    this.source += `} while (${i} > 0);\n}\n`;
+                    init = '';
+                }
+                const numeric = require('./numeric-loop');
+                const body = JSGenerator.inlining ? numeric.expand(node.do, this.ir.procedures) : node.do;
+                const kernel = numeric.create(body, this.target.runtime.compilerOptions.numericBackend);
+                if (kernel) {
+                    this.generateKernel(kernel, i, init);
+                    init = '';
+                }
+            }
+            if (init && profiles && ExtensionCompile.enabled && this.isWarp && !labels) {
                 for (const profile of profiles.values()) {
                     const plan = profile.specialize(this, node.do, i);
                     if (!plan) continue;
@@ -1766,11 +1841,14 @@ class JSGenerator {
             this.requestRedraw();
             // 原生等待不走兼容层；输入求值后补上仿真栈的位置，否则箭头会留在上一个 think 等块。
             this.source += `thread.stack[0] = "${sanitize(node.id)}";\n`;
+            const sleep = this.kernels && !this.isWarp;
+            if (sleep) this.source += `thread.sleepDuration = ${duration};\n`;
             // always yield at least once, even on 0 second durations
             this.yieldNotWarp();
             this.source += `while (thread.timer.timeElapsed() < ${duration}) {\n`;
             this.yieldStuckOrNotWarp();
             this.source += '}\n';
+            if (sleep) this.source += 'thread.sleepDuration = 0;\n';
             this.source += 'thread.timer = null;\n';
             break;
         }
@@ -1803,7 +1881,27 @@ class JSGenerator {
                 const body = this.source.slice(bodyStart, bodyEnd);
                 if (!DIRECT_LOOP_BLOCKERS.test(body)) {
                     const fn = this.localVariables.next();
-                    this.source = `${this.source.slice(0, loopStart)}const ${fn} = () => {\n${body}};\n` +
+                    let bind = '';
+                    if (this.kernels && this.target.runtime.compilerOptions.numericBackend !== 'off') {
+                        const numeric = require('./numeric-loop');
+                        const stack = JSGenerator.inlining ? numeric.expand(node.do, this.ir.procedures) : node.do;
+                        const kernel = numeric.batch(stack, this.target.runtime.compilerOptions.numericBackend, this.target.runtime.numericWorkers);
+                        if (kernel && this.script.stack.length === 1 && this.script.stack[0] === node) {
+                            // 单一纯循环没有需要跨帧保存的局部状态，入口函数本身就是下一轮的续体。
+                            this.repeatEntry = true;
+                            this.bindBatch(kernel);
+                            this.source = this.source.slice(0, loopStart) + body + 'return;\n';
+                            break;
+                        }
+                        if (kernel) {
+                            const name = '$kernels[' + (this.kernels.push(kernel) - 1) + ']';
+                            const slots = kernel.variables.map(v => this.referenceVariableSlot(v));
+                            const local = this.localVariables.next();
+                            this.kernelSetup += `const ${local} = ${name}.bind([${slots.join(',')}]);\n`;
+                            bind = `if (${local}) { ${fn}.slots = ${local}; ${fn}.batch = ${name}; }\n`;
+                        }
+                    }
+                    this.source = `${this.source.slice(0, loopStart)}const ${fn} = () => {\n${body}};\n` + bind +
                         `thread.loopBody = ${fn};\nwhile (true) {\n${fn}();\nyield;\n}\n`;
                 }
             }
@@ -2330,6 +2428,38 @@ class JSGenerator {
         }
     }
 
+    generateKernel (kernel, i, init, indexName = null) {
+        const name = '$kernels[' + (this.kernels.push(kernel) - 1) + ']';
+        const slots = kernel.variables.map(v => this.referenceVariableSlot(v));
+        const values = slots.map(slot => slot + '.v');
+        const guards = slots.map(slot => name + '.valid(' + slot + ')');
+        const inputs = values.slice();
+        let active = 'true';
+        if (indexName) {
+            const variable = this.referenceVariable(kernel.variables[0]);
+            inputs[0] = indexName;
+            values[0] = variable + '.value';
+            active = variable + '._slot === ' + slots[0];
+        }
+        // 槽对象在工厂内绑定。不同 ID 若指向同一个槽，仍须逐条写回。
+        if (slots.length > 1) guards.push(`new Set([${slots.join(',')}]).size === ${slots.length}`);
+        const valid = this.localVariables.next();
+        this.kernelSetup += `const ${valid} = ${guards.join(' && ')};\n`;
+        const n = this.localVariables.next();
+        const result = this.localVariables.next();
+        this.source += `${init};\nif (${i} >= 64 && ${i} <= 2147483647 && Number.isInteger(${i}) && ${valid}${indexName ? ' && ' + active : ''}) {\n`;
+        this.source += `do { var ${n} = ${this.warpTimer ? 'Math.min(stuckCounter,' + i + ')' : i};\n`;
+        this.source += `var ${result} = ${name}.run(${n}, ${inputs.join(', ')});\n`;
+        kernel.outputs.forEach((index, j) => {
+            const suffix = kernel.outputs.length === 1 ? '' : '[' + j + ']';
+            this.source += `${values[index]} = ${result}${suffix};\n`;
+        });
+        if (indexName) this.source += `${indexName} += ${n};\n`;
+        this.source += `${i} -= ${n};\n`;
+        if (this.warpTimer) this.source += `if ((stuckCounter -= ${n}) === 0 && checkWarpTime()) yield;\n`;
+        this.source += `} while (${i} > 0${indexName && this.warpTimer ? ' && ' + active : ''});\n}\n`;
+    }
+
     /**
      * Compile a Record of input objects into a safe JS string.
      * @param {Record<string, unknown>} inputs
@@ -2356,6 +2486,22 @@ class JSGenerator {
         this.pushFrame(frame);
 
         for (let i = 0; i < nodes.length; i++) {
+            if (this.kernels && this.isWarp && !this.warpTimer && nodes[i].kind === 'control.repeat' && i + 1 < nodes.length) {
+                const kernel = require('./numeric-loop').fuse(nodes[i], nodes[i + 1], this.target.runtime.compilerOptions.numericBackend);
+                if (kernel) {
+                    const counter = this.localVariables.next();
+                    this.generateKernel(kernel, counter, `var ${counter} = ${Number(nodes[i].times.value)}`);
+                    // 槽退化时仍按原顺序分别执行两段循环。
+                    this.source += `if (${counter} > 0) {\n`;
+                    const saved = this.kernels;
+                    this.kernels = null;
+                    this.descendStackedBlock(nodes[i]);
+                    this.descendStackedBlock(nodes[++i]);
+                    this.kernels = saved;
+                    this.source += '}\n';
+                    continue;
+                }
+            }
             frame.isLastBlock = i === nodes.length - 1;
             this.descendStackedBlock(nodes[i]);
         }
@@ -2382,6 +2528,7 @@ class JSGenerator {
      * @returns {string} JS name bound to the variable's Float64Array slot.
      */
     referenceVariableSlot (variable) {
+        this.variableIds.add(variable.id);
         const scope = variable.scope === 'target' ? 'target' : 'stage';
         // numericSlot, not `._slot`: an instance may have left slot mode since this was compiled, and
         // then reads through its value instead of throwing on null. See numeric-variables.js PlainSlot.
@@ -2523,7 +2670,13 @@ class JSGenerator {
         }
     }
 
+    genericReference (variant, reference) {
+        this.calledProcedures.add(variant);
+        return reference;
+    }
+
     referenceVariable (variable) {
+        this.variableIds.add(variable.id);
         if (variable.scope === 'target') {
             return this.evaluateOnce(`target.variables["${sanitize(variable.id)}"]`);
         }
@@ -3221,20 +3374,24 @@ class JSGenerator {
 
     /**
      * Generate the JS to pass into eval() based on the current state of the compiler.
+     * @param {boolean} shared 是否生成各克隆体共用的同步入口。
      * @returns {string} JS to pass into eval()
      */
-    createScriptFactory () {
+    createScriptFactory (shared = false) {
         let script = '';
 
         // Setup the factory
         script += `(function ${this.getScriptFactoryName()}(thread) { `;
+        if (shared) script += 'return function (thread) { ';
         script += 'const target = thread.target; ';
         script += 'const runtime = target.runtime; ';
-        script += 'const stage = runtime.getTargetForStage();\n';
+        if (!shared) script += 'const stage = runtime.getTargetForStage();\n';
         for (const varValue of Object.keys(this._setupVariables)) {
             const varName = this._setupVariables[varValue];
             script += `const ${varName} = ${varValue};\n`;
         }
+
+        script += this.kernelSetup;
 
         // Generated script
         // An entry script analysed as never yielding is a plain function -- unless its source says "yield"
@@ -3243,22 +3400,24 @@ class JSGenerator {
         if (!this.script.yields && !this.isProcedure && /\byield\b/.test(this.hoisted + this.source)) {
             this.script.yields = true;
         }
-        script += 'const $fn = ';
-        if (this.script.yields) {
-            script += `function* `;
-        } else {
-            script += `function `;
-        }
-        script += this.getScriptName(this.script.yields);
-        script += ' (';
-        if (this.script.arguments.length) {
-            const args = [];
-            for (let i = 0; i < this.script.arguments.length; i++) {
-                args.push(`p${i}`);
+        if (!shared) {
+            script += 'const $fn = ';
+            if (this.script.yields && !this.repeatEntry) {
+                script += `function* `;
+            } else {
+                script += `function `;
             }
-            script += args.join(',');
+            script += this.getScriptName(this.script.yields);
+            script += ' (';
+            if (this.script.arguments.length) {
+                const args = [];
+                for (let i = 0; i < this.script.arguments.length; i++) {
+                    args.push(`p${i}`);
+                }
+                script += args.join(',');
+            }
+            script += ') {\n';
         }
-        script += ') {\n';
 
         script += this.hoisted;
         if (this.catchesBranchUnwind) {
@@ -3281,9 +3440,18 @@ class JSGenerator {
 
         // A later thread of the same script on the same target takes this function over instead of
         // running the factory again; see Thread.instantiate.
-        script += '};\n$fn.rebind = t => { thread = t; };\nreturn $fn; })';
+        if (shared) return script + '}; })';
+        script += '};\n' + this.batchSetup + '$fn.rebind = t => { thread = t; };\nreturn $fn; })';
 
         return script;
+    }
+
+    bindBatch (kernel) {
+        kernel.once = !this.repeatEntry;
+        const name = '$kernels[' + (this.kernels.push(kernel) - 1) + ']';
+        const slots = kernel.variables.map(v => this.referenceVariableSlot(v));
+        this.batchSetup = `$fn.slots = ${name}.bind([${slots.join(',')}]);\nif ($fn.slots) $fn.batch = ${name};\n`;
+        if (this.repeatEntry) this.batchSetup += '$fn.repeatEntry = true;\n';
     }
 
     /**
@@ -3293,13 +3461,34 @@ class JSGenerator {
      * @returns {Function} The factory function for the script.
      */
     compile (onSource = null) {
+        this.kernelSetup = '';
+        this.batchSetup = '';
+        this.repeatEntry = false;
+        this.kernels = onSource ? null : [];
         if (this.script.stack) {
             this.descendStack(this.script.stack, new Frame(false));
         }
-        this.stopScript();
-        const factory = this.createScriptFactory();
+        if (!this.repeatEntry) this.stopScript();
+        if (this.kernels && !this.isProcedure && !this.script.yields &&
+            this.target.runtime.compilerOptions.numericBackend !== 'off') {
+            const numeric = require('./numeric-loop');
+            const stack = JSGenerator.inlining ? numeric.expand(this.script.stack, this.ir.procedures) : this.script.stack;
+            const kernel = numeric.batch(stack, this.target.runtime.compilerOptions.numericBackend, this.target.runtime.numericWorkers);
+            if (kernel) this.bindBatch(kernel);
+        }
+        // 无让出、无工厂绑定的入口可以在所有克隆体之间共享，执行时传入线程。
+        // 发布产物仍使用原工厂协议，避免改变离线编译文件的接口。
+        const shared = !onSource && !this.batchSetup && !this.isProcedure && !this.script.yields && !this.script.arguments.length &&
+            !Object.keys(this._setupVariables).length && !this.calledProcedures.size &&
+            !/\b(?:stage|yield|arguments|this)\b/.test(this.hoisted + this.source);
+        const factory = this.createScriptFactory(shared);
         if (onSource) onSource(factory);
-        const fn = jsexecute.scopedEval(factory);
+        const fn = jsexecute.scopedEval(factory, this.kernels);
+        if (shared) fn.direct = fn();
+        // 只记录真正留在生成代码里的调用。已经内联的过程不用为每个克隆体再造一次闭包。
+        fn.calls = Array.from(this.calledProcedures);
+        fn.variableIds = Object.keys(this._setupVariables).every(value =>
+            /^(?:numericSlot\()?(?:target|stage)\.variables\[/.test(value)) ? this.variableIds : null;
 
         if (this.debug) {
             log.info(`JS: ${this.target.getName()}: compiled ${this.script.procedureCode || 'script'}`, factory);

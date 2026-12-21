@@ -969,3 +969,23 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     font-size: 12px;
     color: var(--g-text-dim);
 }
+
+.project-drop-hint {
+    position: fixed;
+    inset: 12px;
+    z-index: 500;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--g-accent);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--g-page) 80%, transparent);
+    pointer-events: none;
+}
+.project-drop-hint b {
+    padding: 14px 24px;
+    border-radius: 12px;
+    background: var(--g-panel);
+    color: var(--g-text);
+    box-shadow: 0 6px 28px var(--g-shadow);
+    font-size: 18px;
+}

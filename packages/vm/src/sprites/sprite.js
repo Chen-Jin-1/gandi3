@@ -130,6 +130,7 @@ class Sprite {
          * @type {Array.<!RenderedTarget>}
          */
         this.clones = [];
+        this._collisionCloneIndex = null;
 
         this.soundBank = null;
         if (this.runtime && this.runtime.audioEngine) {
@@ -228,6 +229,7 @@ class Sprite {
         const cloneIndex = indexOfFromEnds(this.clones, clone);
         if (cloneIndex >= 0) {
             removeAt(this.clones, cloneIndex);
+            this._collisionCloneIndex = null;
         }
     }
 

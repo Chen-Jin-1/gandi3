@@ -55,6 +55,10 @@ class Entry {
         this.anisoSy = NaN;
         /** 舞台坐标下的形状，原地复用，不每帧新建。 */
         this.world = [];
+        this.m = null;
+        this.revision = 0;
+        this.lastOtherRevision = 0;
+        this.lastHit = false;
         this.n = 0;
         this.left = 0;
         this.right = 0;
@@ -99,6 +103,15 @@ class SpriteRec {
         this.slowIds = [];
         this.slowStale = true;
     }
+
+    invalidateCircles () {
+        if (this.circleTable) {
+            const table = this.circleTable;
+            table.source.circleTable = table.destination.circleTable = null;
+            table.source.circleQueries = table.destination.circleQueries = 0;
+        }
+        this.circleQueries = 0;
+    }
 }
 
 class CollisionIndex {
@@ -108,8 +121,12 @@ class CollisionIndex {
     constructor (runtime) {
         this.runtime = runtime;
         this.entries = new WeakMap();
+        this.entryCount = 0;
+        this.scale = [0, 0];
+        this.cell = CELL;
         this.recs = new Map();
         this.dirtyList = [];
+        this.revision = 0;
         this.stamp = 0;
         this.cols = 0;
         this.rows = 0;
@@ -137,6 +154,7 @@ class CollisionIndex {
         if (e === undefined) {
             e = new Entry(target);
             this.entries.set(target, e);
+            this.entryCount++;
             e.rec = this.recOf(target.sprite);
             e.rec.entries.set(target, e);
             // 新条目按「走不了快路径」记账，refresh() 判出有形状时再减回去
@@ -166,7 +184,7 @@ class CollisionIndex {
      */
     markMoved (target) {
         // Every move, turn and costume switch of every sprite lands here; most projects index nobody.
-        if (this.entries.size === 0) return;
+        if (this.entryCount === 0) return;
         const e = this.entries.get(target);
         if (e === undefined || e.queued) return;
         e.dirty = true;
@@ -202,10 +220,12 @@ class CollisionIndex {
         if (e === undefined) return;
         this.unbucket(e);
         e.rec.entries.delete(target);
+        e.rec.invalidateCircles();
         if (!e.fast) e.rec.slowCount--;
         e.rec.stale = true;
         e.rec.slowStale = true;
         this.entries.delete(target);
+        this.entryCount--;
     }
 
     /* ------------------------------------------------------ 位姿 → 舞台形状 */
@@ -217,6 +237,10 @@ class CollisionIndex {
      */
     refresh (e) {
         this.stats.refreshes++;
+        // 全局递增，缓存不持有对方克隆体的引用。任一方更新都会失效。
+        e.revision = ++this.revision;
+        e.rec.invalidateCircles();
+        e.lastOtherRevision = 0;
         const t = e.target;
         // 换造型、编辑器改了装配数据，形状表都会变 —— localShapesOf 自己带缓存，
         // 这里每次问一遍，省掉在 VM 里到处埋失效钩子。
@@ -236,7 +260,7 @@ class CollisionIndex {
             return;
         }
         // 角色可以被两个轴各缩各的（size2d）。等比时 sx === sy，下面的式子退回原样。
-        const sc = scaleOf(t);
+        const sc = scaleOf(t, this.scale);
         const sx = sc[0];
         const sy = sc[1];
         if (sx === 0 || sy === 0) {
@@ -264,6 +288,22 @@ class CollisionIndex {
         }
         e.n = e.world.length;
 
+        // 绕自身圆心转动不会改变碰撞范围。弹幕每帧同时移动和转向时省去三角函数。
+        const offset = t.rotationCenterOffset;
+        const single = shapes[0];
+        if (e.n === 1 && single.t === CIRCLE && single.x === 0 && single.y === 0 &&
+            (!offset || (!offset[0] && !offset[1]))) {
+            const w = e.world[0];
+            w.x = t.x || 0;
+            w.y = t.y || 0;
+            w.r = single.r * Math.abs(sx);
+            e.left = w.x - w.r;
+            e.right = w.x + w.r;
+            e.bottom = w.y - w.r;
+            e.top = w.y + w.r;
+            this.rebucket(e);
+            return;
+        }
         const dir = typeof t.direction === 'number' ? t.direction : 90;
         const style = t.rotationStyle;
         let a;
@@ -293,7 +333,6 @@ class CollisionIndex {
          * （y 向下），现在转轴挪到了 (ox, -oy)，等于每个点先减掉它再变换 —— 线性部分
          * 不变，平移里扣掉 M·o 就行。和渲染器 Drawable 里的算法对得上。
          */
-        const offset = t.rotationCenterOffset;
         if (offset && (offset[0] || offset[1])) {
             const ox = offset[0];
             const oy = -offset[1];
@@ -361,7 +400,13 @@ class CollisionIndex {
         e.bottom = bottom;
         e.top = top;
         // 叠加层画凹多边形的外圈要用同一个变换（shapesOnStage），判定路径不读它
-        e.m = [a, b, c, d, tx, ty];
+        const matrix = e.m || (e.m = new Float64Array(6));
+        matrix[0] = a;
+        matrix[1] = b;
+        matrix[2] = c;
+        matrix[3] = d;
+        matrix[4] = tx;
+        matrix[5] = ty;
         this.rebucket(e);
     }
 
@@ -393,11 +438,14 @@ class CollisionIndex {
         const h = this.runtime.stageHeight || 360;
         // 按宽高比，不按格数：470 和 480 的格数一样多，但原点差 5，两边都用同一个原点
         // 虽然不会漏配对，格子却会偏出舞台一整条。
-        if (w === this.stageW && h === this.stageH) return;
+        // 密集场景用细格，避免每颗小弹丸都要排除同格内几十个远邻。上下阈值错开，防止反复重建。
+        const cell = this.entryCount >= (this.cell === 16 ? 384 : 512) && w * h <= 1048576 ? 16 : CELL;
+        if (w === this.stageW && h === this.stageH && cell === this.cell) return;
+        this.cell = cell;
         this.stageW = w;
         this.stageH = h;
-        this.cols = Math.max(1, Math.ceil(w / CELL));
-        this.rows = Math.max(1, Math.ceil(h / CELL));
+        this.cols = Math.max(1, Math.ceil(w / this.cell));
+        this.rows = Math.max(1, Math.ceil(h / this.cell));
         this.minX = -w / 2;
         this.minY = -h / 2;
         for (const rec of this.recs.values()) {
@@ -480,10 +528,10 @@ class CollisionIndex {
     rebucket (e) {
         const cols = this.cols;
         const rows = this.rows;
-        let cx0 = Math.floor((e.left - this.minX) / CELL);
-        let cx1 = Math.floor((e.right - this.minX) / CELL);
-        let cy0 = Math.floor((e.bottom - this.minY) / CELL);
-        let cy1 = Math.floor((e.top - this.minY) / CELL);
+        let cx0 = Math.floor((e.left - this.minX) / this.cell);
+        let cx1 = Math.floor((e.right - this.minX) / this.cell);
+        let cy0 = Math.floor((e.bottom - this.minY) / this.cell);
+        let cy1 = Math.floor((e.top - this.minY) / this.cell);
         // 舞台外的东西夹到边上那一圈：格子只是加速结构，夹住不会漏配对
         if (cx0 < 0) cx0 = 0;
         if (cy0 < 0) cy0 = 0;
@@ -576,6 +624,41 @@ class CollisionIndex {
 
     /* ------------------------------------------------------------ 查询 */
 
+    // A worker can build this asynchronously. While it is pending the grid remains authoritative.
+    prepareCircles (rec, source) {
+        const n = rec.entries.size;
+        const rows = source.entries.size;
+        const input = new Int32Array((n + (source === rec ? 0 : rows)) * 4);
+        const targets = [];
+        let pos = 0;
+        for (const group of source === rec ? [rec] : [rec, source]) {
+            let row = 0;
+            for (const e of group.entries.values()) {
+                const s = e.world[0];
+                if (!e.fast || e.n !== 1 || s.t !== CIRCLE || !Number.isInteger(s.x) || !Number.isInteger(s.y) ||
+                    !Number.isInteger(s.r) || s.r < 0 || Math.max(Math.abs(s.x), Math.abs(s.y), s.r) > 8191) return;
+                if (group === source) e.circleRow = row++;
+                input[pos++] = s.x;
+                input[pos++] = s.y;
+                input[pos++] = s.r;
+                pos++;
+                if (group === rec) targets.push(e.target);
+            }
+        }
+        const table = {targets, source, destination: rec, words: Math.ceil(n / 32), bits: null};
+        rec.circleTable = source.circleTable = table;
+        this.runtime.circleCompute(input, n).then(bits => {
+            if (rec.circleTable !== table) return;
+            if (bits && bits.length === rows * table.words) table.bits = bits;
+            else {
+                rec.circleTable = source.circleTable = null;
+                rec.circleQueries = 0;
+            }
+        }).catch(() => {
+            if (rec.circleTable === table) rec.circleTable = source.circleTable = null;
+        });
+    }
+
     /**
      * 自己有没有碰到这个角色的任何一只克隆体。
      * @param {object} self 提问方。
@@ -596,18 +679,42 @@ class CollisionIndex {
         if (self.visible === false) return false;
         if (se.n === 0 && rec.slowCount === 0) return false;
         this.stats.fastQueries++;
+        if (this.runtime.circleCompute && !rec.slowCount && rec.entries.size >= 128 && se.rec.entries.size <= 2048 &&
+            rec.entries.size <= 2048) {
+            const table = rec.circleTable;
+            if (table && table.bits && table.source === se.rec && table.destination === rec) {
+                const base = se.circleRow * table.words;
+                for (let j = 0; j < table.words; j++) {
+                    let bits = table.bits[base + j];
+                    while (bits) {
+                        const k = 31 - Math.clz32(bits);
+                        const target = table.targets[32 * j + k];
+                        if (!target.dragging && target.visible !== false) return true;
+                        bits ^= 1 << k;
+                    }
+                }
+                return false;
+            }
+            if (!table && !se.rec.circleTable &&
+                (rec.circleQueries = (rec.circleQueries || 0) + 1) === rec.entries.size * 2) {
+                this.prepareCircles(rec, se.rec);
+            }
+        }
 
         const stamp = ++this.stamp;
         const cols = this.cols;
         const rows = this.rows;
-        let cx0 = Math.floor((se.left - this.minX) / CELL);
-        let cx1 = Math.floor((se.right - this.minX) / CELL);
-        let cy0 = Math.floor((se.bottom - this.minY) / CELL);
-        let cy1 = Math.floor((se.top - this.minY) / CELL);
+        let cx0 = Math.floor((se.left - this.minX) / this.cell);
+        let cx1 = Math.floor((se.right - this.minX) / this.cell);
+        let cy0 = Math.floor((se.bottom - this.minY) / this.cell);
+        let cy1 = Math.floor((se.top - this.minY) / this.cell);
         if (cx0 < 0) cx0 = 0;
         if (cy0 < 0) cy0 = 0;
         if (cx1 > cols - 1) cx1 = cols - 1;
         if (cy1 > rows - 1) cy1 = rows - 1;
+        // 与 rebucket 一样，舞台外的查询也要检查最近的边格。
+        if (cx1 < cx0) cx1 = cx0 = Math.min(cols - 1, Math.max(0, cx0));
+        if (cy1 < cy0) cy1 = cy0 = Math.min(rows - 1, Math.max(0, cy0));
         const buckets = rec.buckets;
         if (buckets !== null && se.n !== 0) {
             for (let cy = cy0; cy <= cy1; cy++) {
@@ -677,6 +784,9 @@ class CollisionIndex {
         if (t.dragging || t.visible === false) return false;
         // 包围盒先挡一道：绝大多数对在这里就没了
         if (e.left > se.right || e.right < se.left || e.bottom > se.top || e.top < se.bottom) return false;
+        if (e.revision && se.lastOtherRevision === e.revision) return se.lastHit;
+        se.lastOtherRevision = e.revision;
+        se.lastHit = false;
         const a = se.world;
         const b = e.world;
         const na = se.n;
@@ -684,7 +794,10 @@ class CollisionIndex {
         for (let i = 0; i < na; i++) {
             for (let k = 0; k < nb; k++) {
                 this.stats.narrow++;
-                if (shapesTouch(a[i], b[k])) return true;
+                if (shapesTouch(a[i], b[k])) {
+                    se.lastHit = true;
+                    return true;
+                }
             }
         }
         return false;

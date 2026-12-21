@@ -1,7 +1,7 @@
 import React, {
     useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore
 } from 'react';
-import {LuChevronLeft, LuMaximize, LuMinus, LuPlus, LuRedo2, LuUndo2} from 'react-icons/lu';
+import {LuChevronLeft, LuEye, LuEyeOff, LuMaximize, LuMinus, LuPlus, LuRedo2, LuUndo2} from 'react-icons/lu';
 import {engine} from '@/vm/engine';
 import {useSettings} from '@/settings';
 import {
@@ -51,7 +51,12 @@ import ComponentsPanel, {COMPONENT_MIME} from './ComponentsPanel';
 import {Component, components, hydrate} from './components';
 import {asCtrl, comboFor, comboOf, idsForCombo} from '@/ui/keymap';
 import {register} from './transfer';
-import {ASK_TEXT_TO_PATH, useEditor} from './useEditor';
+import {ASK_TEXT_TO_PATH, useEditor, type Editor} from './useEditor';
+import {CostumeControls} from '@/gameUI/CostumeControls';
+import {compileCostume, withBindings} from '@/gameUI/costume';
+import {refreshElementNames} from '@/gameUI/events';
+import {useCostumePreview} from '@/gameUI/useCostumePreview';
+import {useDataPreview} from '@/gameUI/useDataPreview';
 import {BrushKind, brushSpec} from './brushes';
 import {ConfirmDialog} from './bits';
 import {onSidePanelsChanged, setSidePanel, sidePanels} from '@/paint/panelPrefs';
@@ -326,6 +331,16 @@ const useLaneTight = (lane: React.RefObject<HTMLDivElement | null>): boolean => 
 
 const CostumeEditor: React.FC<{
     targetId: string | null;
+    onEditSceneUI?: () => void;
+    onSaveUIGroup?: (doc: Doc, name: string) => Promise<void>;
+    /** The UI document shares the native tools and supplies the layer and property docks. */
+    studio?: {
+        initial: Doc;
+        render: (editor: Editor, layers: React.ReactNode, design: React.ReactNode) => React.ReactNode;
+        undo: (redo?: boolean) => void;
+        canUndo: boolean;
+        canRedo: boolean;
+    };
     /** Only the unpinned panel may consume global media files and own their leave guard. */
     followMedia?: boolean;
     index: number;
@@ -362,12 +377,19 @@ const CostumeEditor: React.FC<{
     /** Registered so the GIF timeline can restructure frames without losing per-frame edits. */
     gifOpsRef?: {current: GifFrameOps | null};
 }> = ({
-    targetId, followMedia = false, index, onionUrls, previewFrame = null, fileFrame = 0, fileFrameTick = 0, gifDocument, onFileFrames,
+    targetId, studio, onEditSceneUI, onSaveUIGroup, followMedia = false, index, onionUrls, previewFrame = null, fileFrame = 0, fileFrameTick = 0, gifDocument, onFileFrames,
     saveFileRequest, onFileDirty, gifOpsRef, onGifGroups, compactTools, narrowLayers, onSelectionChange, inspectorPin
 }) => {
-    const editor = useEditor();
+    const editor = useEditor(studio?.initial);
+    const [previewData, setPreviewData] = useState(true);
+    const [drawMode, setDrawMode] = useState(false);
     const globalImageSource = useImageSource();
     const fileSource = followMedia ? globalImageSource : null;
+    const isUI = !!editor.doc.costumeUI && !studio && !fileSource;
+    const displayDoc = useCostumePreview(editor.doc, isUI && previewData && !drawMode ? targetId : null, editor.editing);
+    const [uiPage, setUIPage] = useState<[string, string]>();
+    const dataFrame = useDataPreview(editor.doc, targetId,
+        isUI && previewData && !drawMode && !editor.editing && !editor.dragging, uiPage);
     const externalRevision = useMediaExternalRevision('image');
     const sourceRef = useRef(fileSource);
     sourceRef.current = fileSource;
@@ -602,7 +624,7 @@ const CostumeEditor: React.FC<{
     useEffect(installInstantTips, []);
     const lane = useRef<HTMLDivElement>(null);
     const laneTight = useLaneTight(lane);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(!studio);
     const [problem, setProblem] = useState<string | null>(null);
     /** 右键菜单开在哪儿，页面坐标；null 是没开。 */
     const [menuAt, setMenuAt] = useState<{x: number; y: number} | null>(null);
@@ -620,8 +642,8 @@ const CostumeEditor: React.FC<{
     // PaintPanel 用同一份开合状态摆放属性栏和造型条。加选、换选不改变开合。
     const hasSelection = editor.selection.length > 0;
     useEffect(() => {
-        onSelectionChange(hasSelection);
-    }, [hasSelection, onSelectionChange]);
+        onSelectionChange(hasSelection || !!editor.doc.costumeUI || !!onEditSceneUI);
+    }, [hasSelection, !!editor.doc.costumeUI, !!onEditSceneUI, onSelectionChange]);
     /*
      * Which costume the document currently *is*.
      *
@@ -630,6 +652,11 @@ const CostumeEditor: React.FC<{
      * costume it came from -- not to the one now open.
      */
     const loaded = useRef<Loaded | null>(null);
+    const inspectorScroll = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        if (isUI) inspectorScroll.current?.scrollTo(0, 0);
+    }, [drawMode, isUI, editor.selection[0]]);
+    useEffect(() => { setDrawMode(false); setUIPage(undefined); }, [isUI, targetId, index]);
     /*
      * 现在开着哪张造型，作为 effect 的依赖。不能直接读 loaded.current：它在装载回调里改，
      * 改的那一下不触发渲染，读到的永远慢一拍，协作会话就一直开不起来。
@@ -774,6 +801,7 @@ const CostumeEditor: React.FC<{
          */
         // Flush the previous role document before replacing loaded.current with a file.
         leaveRef.current();
+        if (studio) return;
         if (fileSource) {
             setProblem(null);
             loaded.current = null;
@@ -905,8 +933,9 @@ const CostumeEditor: React.FC<{
          * 才谈得上「点一下就在」。
          */
         const key = docKey(costume);
-        const ready = cachedDoc(key);
-        if (ready) {
+        const cached = cachedDoc(key);
+        if (cached) {
+            const ready = withBindings(cached, costume);
             keepCentrePut(ready);
             pristine.current = ready;
             // 先 reset 再排队：reset 会清掉上一张留下的像素模式，排在前面就被一起清掉。
@@ -995,10 +1024,10 @@ const CostumeEditor: React.FC<{
                     }]
                 } as Doc;
                 keepCentrePut(next);
-                pristine.current = next;
                 keepDoc(key, next);
                 // 位图造型打开就在像素模式里：用户要做的就是在它上面画。
-                editor.reset(next, sheetOf(costume), costume.assetId);
+                pristine.current = withBindings(next, costume);
+                editor.reset(pristine.current, sheetOf(costume), costume.assetId);
                 editor.queuePixelEdit('bitmap');
                 arrive(costume);
                 setLoading(false);
@@ -1023,9 +1052,9 @@ const CostumeEditor: React.FC<{
                     return;
                 }
                 keepCentrePut(doc);
-                pristine.current = doc;
                 keepDoc(key, doc);
-                editor.reset(doc, sheetOf(costume), costume.assetId);
+                pristine.current = withBindings(doc, costume);
+                editor.reset(pristine.current, sheetOf(costume), costume.assetId);
                 arrive(costume);
                 setLoading(false);
             })
@@ -1064,6 +1093,7 @@ const CostumeEditor: React.FC<{
              * bitmapResolution 都保住；别的一律序列化成 SVG。
              */
             const media = plainMedia(editor.doc);
+            const ui = compileCostume(editor.doc);
             const plain = media ? null : plainBitmap(editor.doc);
             const pixels = plain ? imageDataOf(plain.canvas) : null;
             if (media) {
@@ -1087,7 +1117,14 @@ const CostumeEditor: React.FC<{
                     {propagate: where.share === 'all'}
                 );
             }
-            lastWritten.current = costumeById(where)?.assetId ?? null;
+            const savedCostume = costumeById(where);
+            if (savedCostume && (ui || savedCostume.gandiUI)) {
+                if (ui) savedCostume.gandiUI = ui;
+                else delete savedCostume.gandiUI;
+                refreshElementNames(engine.vm.runtime.getEditingStage(), where.targetId);
+                engine.vm.runtime.emitProjectChanged();
+            }
+            lastWritten.current = savedCostume?.assetId ?? null;
             savedAs.current = {from: pristine.current, doc: editor.doc};
             if (lastWritten.current) editor.rememberHistory(`${where.targetId}/${where.costumeId}`, lastWritten.current);
         } catch (err) {
@@ -1983,13 +2020,28 @@ const CostumeEditor: React.FC<{
      * 宽高不到位（面板还在展开、这一刻量出来是 0 或者上一个布局的数）就不算数：
      * 拿那种尺寸算出来的 fit 正是「第一帧是错的」的来源。文档还没读完也不算。
      */
+    const fitInterface = (width: number, height: number, doc: Doc, cap?: number) => {
+        const edge = lane.current;
+        const dock = edge?.closest('.p2')?.querySelector<HTMLElement>('.p2-costume-dock');
+        const x = Math.min(width / 3, edge?.offsetLeft || 0);
+        const right = Math.min(width / 2, (dock?.offsetWidth || 0) + 18);
+        return fit(docBounds(doc), {x, y: 62, width: Math.max(100, width - x - right),
+            height: Math.max(100, height - 170)}, 28, cap);
+    };
     const poseCamera = useCallback((width: number, height: number): boolean => {
         if (touched.current || fittedOnce.current || width < 2 || height < 2 || loading) {
             return false;
         }
-        const bounds = docBounds(editor.doc);
+        const bounds = studio ? stageRect(editor.doc) : docBounds(editor.doc);
         // 空造型没内容可对，fit 给的是「原点居中的 100%」—— 那也是对的第一帧。
-        editor.setView(fit(bounds, {x: 0, y: 0, width, height}));
+        if (studio) {
+            editor.setView(fit(bounds, {x: 0, y: 90, width, height: height - 130}, 26, MAX_ZOOM));
+        } else if (editor.doc.costumeUI && lane.current) {
+            // 界面造型会自动打开属性栏，首次对齐时避开它和底部的造型条。
+            editor.setView(fitInterface(width, height, editor.doc));
+        } else {
+            editor.setView(fit(bounds, {x: 0, y: 0, width, height}));
+        }
         setPosed(true);
         /*
          * 「对过了」只在真的对上了东西、或者确实落在某一张造型上时才记。
@@ -1999,7 +2051,7 @@ const CostumeEditor: React.FC<{
          * 在屏幕外。反过来，空造型是「落在某一张上、只是它是空的」，要记下来 ——
          * 否则用户画下第一笔时相机会猛地扑上去。
          */
-        if (bounds || loaded.current || fileSource) {
+        if (bounds || loaded.current || fileSource || studio) {
             fittedOnce.current = true;
         }
         return true;
@@ -2043,6 +2095,7 @@ const CostumeEditor: React.FC<{
     const batchUndoable = useSyncExternalStore(onBatchHistory, () => canUndoBatch(targetId));
     const batchRedoable = useSyncExternalStore(onBatchHistory, () => canRedoBatch(targetId));
     const undoAny = (): void => {
+        if (studio && !editor.pen && !editor.bitmap) return studio.undo();
         const sheet = `${loaded.current?.targetId}/${loaded.current?.costumeId}`;
         const batchFirst = (batchHot(targetId) === 'undo' ||
             batchAtBoundary(targetId, sheet, editor.historyDepth(), true)) && canUndoBatch(targetId);
@@ -2056,6 +2109,7 @@ const CostumeEditor: React.FC<{
         editor.undo();
     };
     const redoAny = (): void => {
+        if (studio && !editor.pen && !editor.bitmap) return studio.undo(true);
         const sheet = `${loaded.current?.targetId}/${loaded.current?.costumeId}`;
         const batchFirst = (batchHot(targetId) === 'redo' ||
             batchAtBoundary(targetId, sheet, editor.historyDepth(), false)) && canRedoBatch(targetId);
@@ -2101,7 +2155,7 @@ const CostumeEditor: React.FC<{
              * 这里在捕获阶段比弹层自己的监听先到，不让开的话，按一下 Esc 弹层关了、挑好的点
              * 也一起丢了。
              */
-            if (e.key === 'Escape' && document.querySelector('.p2-pop')) {
+            if (e.key === 'Escape' && document.querySelector('.p2-pop, .cp[role="dialog"]')) {
                 return;
             }
             /*
@@ -2914,7 +2968,7 @@ const CostumeEditor: React.FC<{
             shape: editor.shapePreview,
             pixelGrid: editor.bitmap && editor.brush.hard ? editor.bitmap.id : null,
             pixelMode: editor.bitmap !== null,
-            stage: stageShown ? stageRect(editor.doc) : null,
+            stage: stageShown || studio ? stageRect(editor.doc) : null,
             // 渐变控制器的几何每帧现算：它跟着视口走，缓存下来缩放一下就错位了。
             gradient: gradientRig(editor.doc, view, editor.gradientTarget),
             theme: paintTheme(theme)
@@ -2927,7 +2981,7 @@ const CostumeEditor: React.FC<{
         stageShown,
         onionUrls, onionTick, previewFrame]);
 
-    if (!targetId && !fileSource) {
+    if (!targetId && !fileSource && !studio) {
         return <div className="p2-empty">{i18nT('没有选中角色')}</div>;
     }
 
@@ -3097,13 +3151,13 @@ const CostumeEditor: React.FC<{
                     <button
                         type="button"
                         title={i18nT('撤销  Ctrl+Z')}
-                        disabled={!editor.canUndo && !batchUndoable}
+                        disabled={studio ? !studio.canUndo && !editor.pen : !editor.canUndo && !batchUndoable}
                         onClick={undoAny}
                     ><LuUndo2 size={17} /></button>
                     <button
                         type="button"
                         title={i18nT('重做  Ctrl+Shift+Z')}
-                        disabled={!editor.canRedo && !batchRedoable}
+                        disabled={studio ? !studio.canRedo : !editor.canRedo && !batchRedoable}
                         onClick={redoAny}
                     ><LuRedo2 size={17} /></button>
                     <div className="p2-sep" />
@@ -3166,8 +3220,12 @@ const CostumeEditor: React.FC<{
                         onClick={() => {
                             const box = host.current?.getBoundingClientRect();
                             touched.current = true;
+                            if (box && isUI) {
+                                editor.setView(fitInterface(box.width, box.height, editor.doc, MAX_ZOOM));
+                                return;
+                            }
                             // 同上：主动点的就不设上限。
-                            editor.setView(fit(docBounds(editor.doc), {
+                            editor.setView(fit(studio ? stageRect(editor.doc) : docBounds(editor.doc), {
                                 x: 0, y: 0,
                                 width: box?.width ?? 800,
                                 height: (box?.height ?? 600) - 44
@@ -3272,7 +3330,7 @@ const CostumeEditor: React.FC<{
                         </div>
                     ) : null}
                     <Canvas
-                        doc={editor.doc}
+                        doc={dataFrame?.doc ?? displayDoc}
                         view={editor.view}
                         showGrid={!pixelGridShown}
                         onView={onView}
@@ -3342,6 +3400,7 @@ const CostumeEditor: React.FC<{
                             <div className="p2-toolbar">
                                 <Hold when={editor.dragging}>
                                     <Tools
+                                        studio={!!studio || !!editor.doc.costumeUI}
                                         value={editor.tool}
                                         compact={compactTools}
                                         onChange={tool => {
@@ -3415,7 +3474,7 @@ const CostumeEditor: React.FC<{
                       * 右边属性栏各占一侧，互不干涉。
                       */}
                     {/* 收起、碰边展开、把手钉住 —— 都在 Drawer 里，跟右边属性栏同一套。 */}
-                    <Drawer
+                    {!studio && <Drawer
                         side="left"
                         open={!layersOff}
                         onToggle={narrowLayers ? narrowLayers.onToggle : () => setSidePanel('layers', layersOff)}
@@ -3435,7 +3494,7 @@ const CostumeEditor: React.FC<{
                             />
                             <Layers editor={editor} />
                         </Hold>
-                    </Drawer>
+                    </Drawer>}
                     {zoomMenu ? (
                         <SharedMenu
                             menu={{
@@ -3539,17 +3598,40 @@ const CostumeEditor: React.FC<{
                   * 这里只放面板本身，别再套一层 Drawer：套了就有两个把手控同一个开关，
                   * 右边会并排冒出两个箭头。
                   */}
+                {studio ? studio.render(editor, <Layers editor={editor} />, <Design editor={editor} />) :
                 <div className="p2-dock p2-costume-dock">
                     <div className="p2-inspector-heading">
-                        <span>{i18nT('属性栏')}</span>
+                        {isUI ? <>
+                            <div className="p2-mode-tabs">
+                                <button aria-pressed={drawMode} onClick={() => setDrawMode(true)}>{i18nT('绘制')}</button>
+                                <button aria-pressed={!drawMode} onClick={() => setDrawMode(false)}>{i18nT('界面')}</button>
+                            </div>
+                            <button className="p2-icon-button p2-preview-toggle" title={i18nT('预览数据')}
+                                aria-pressed={!drawMode && previewData} onClick={() => {
+                                    setPreviewData(drawMode || !previewData);
+                                    setDrawMode(false);
+                                }}>
+                                {!drawMode && previewData ? <LuEye size={15}/> : <LuEyeOff size={15}/>}
+                            </button>
+                        </> : <span>{i18nT('属性栏')}</span>}
                         {inspectorPin}
                     </div>
-                    <div className="p2-dock-props">
-                        <Hold when={editor.dragging}>
+                    <div className="p2-dock-props" ref={inspectorScroll}>
+                        {!loading && !fileSource && loaded.current && !plainMedia(editor.doc) && (!isUI || !drawMode) &&
+                            <CostumeControls key={loaded.current.costumeId} editor={editor}
+                                hints={dataFrame?.hints} page={uiPage} onPage={setUIPage}
+                                error={dataFrame?.error} onAdded={doc => {
+                                    setPreviewData(true);
+                                    const box = host.current?.getBoundingClientRect();
+                                    if (box) editor.setView(fitInterface(box.width, box.height, doc, zoomOf(editor.view)));
+                                }}
+                                targetId={loaded.current.targetId} costumeId={loaded.current.costumeId}
+                                scene={onEditSceneUI} saveGroup={onSaveUIGroup} />}
+                        {(!isUI || drawMode) && <Hold when={editor.dragging}>
                             <Design editor={editor} />
-                        </Hold>
+                        </Hold>}
                     </div>
-                </div>
+                </div>}
             </div>
         </div>
         </ContextSlots>

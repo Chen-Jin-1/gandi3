@@ -10,7 +10,8 @@ import {insertDsl, resemblesDsl} from './dslInsert';
 import {installPasteDsl, QUICKADD_EDIT_EVENT, type QuickAddEditDetail} from './pasteListener';
 import {installCopyText} from '@/blocks/copyText';
 import {installMiddleWorkspacePan} from './middleWorkspacePan';
-import {explain, flatten, parseSentence, type Candidate, type Node} from './parse';
+import {explain, flatten, parseSentence, type Node} from './parse';
+import {CandidateBlock} from './CandidateBlock';
 import './quickadd.css';
 import {t as i18nT, tm} from '@/i18n';
 
@@ -145,13 +146,13 @@ const hitIndex = (root: Any, bx: number, by: number): number => {
 };
 
 const Thumb: React.FC<{
-    xml: Element | null; height?: number; maxWidth: number; maxHeight?: number; scale?: number;
+    xml: Element | null; maxWidth: number; maxHeight?: number;
     /** 给这一串里的第几块描个边（正在换的那块）。 */
     mark?: number;
     /** 画好之后把那块积木交出去 —— 点选和拖动都要拿它算坐标。 */
     onDrawn?: (block: Any) => void;
 }> = (
-    {xml, height, maxWidth, maxHeight, scale = 1, mark, onDrawn}
+    {xml, maxWidth, maxHeight, mark, onDrawn}
 ) => {
     const key = useMemo(() => (xml ? new XMLSerializer().serializeToString(xml) : ''), [xml]);
     const [drawn, setDrawn] = useState<{id: string; x: number; y: number; w: number; h: number} | null>(null);
@@ -187,8 +188,8 @@ const Thumb: React.FC<{
     if (!drawn) {
         return <span className="qa-thumb" />;
     }
-    let h = height ?? drawn.h * scale;
-    let w = drawn.w * (h / drawn.h);
+    let h = drawn.h;
+    let w = drawn.w;
     if (w > maxWidth) {
         w = maxWidth;
         h = drawn.h * (maxWidth / drawn.w);
@@ -205,15 +206,6 @@ const Thumb: React.FC<{
             </svg>
         </span>
     );
-};
-
-/** 一个候选单独画一块（不带肚子里的和后面的）。 */
-const soloXml = (c: Candidate): Element | null => {
-    try {
-        return chainXml([{...c, all: [], bodies: []}]);
-    } catch {
-        return null;
-    }
 };
 
 /**
@@ -277,6 +269,10 @@ const QuickAdd: React.FC = () => {
     const current: Node | null = flat[at] ?? null;
     const all = current?.all ?? [];
     const chosen = current ? Math.max(0, all.findIndex(c => c.template.key === current.template.key)) : 0;
+    useEffect(() => {
+        listRef.current?.children[chosen]?.scrollIntoView({block: 'nearest'});
+    }, [chosen, at, parsedText]);
+
     const preview = useMemo(() => {
         try {
             return nodes.length ? chainXml(nodes) : null;
@@ -680,7 +676,7 @@ const QuickAdd: React.FC = () => {
                             <Thumb
                                 xml={preview}
                                 maxWidth={356}
-                                maxHeight={196}
+                                maxHeight={many ? 196 : 92}
                                 mark={many ? at : undefined}
                                 onDrawn={block => {
                                     drawnRef.current = block;
@@ -692,7 +688,7 @@ const QuickAdd: React.FC = () => {
                     {all.length > 1 && (
                         <div className="qa-pick">
                             <div className="qa-pick-head">
-                                <span>{many ? i18nT('第 {p} 块替换为', {p: at + 1}) : i18nT('也可以是')}</span>
+                                <span>{many ? i18nT('第 {p} 块替换为', {p: at + 1}) : i18nT('也可以是')} · {all.length}</span>
                                 {many && (
                                     <span className="qa-steps">
                                         <button
@@ -716,13 +712,17 @@ const QuickAdd: React.FC = () => {
                                         key={c.template.key}
                                         type="button"
                                         className={`qa-cand${i === chosen ? ' is-on' : ''}`}
-                                        style={{'--i': i} as React.CSSProperties}
+                                        aria-pressed={i === chosen}
+                                        aria-label={templateText(c.template, c.values, c.blocks)}
                                         onMouseDown={e => e.preventDefault()}
                                         onClick={() => pick(i)}
                                         title={`${c.template.category} · ${templateText(c.template, c.values, c.blocks)}`}
                                     >
-                                        {i < 9 && <span className="qa-num">{i + 1}</span>}
-                                        <Thumb xml={soloXml(c)} scale={0.6} maxWidth={274} />
+                                        <span className="qa-num">{i < 9 ? i + 1 : ''}</span>
+                                        {c.template.shape === 'hat' ? (
+                                            // 帽顶曲线和绿旗等图标来自 Blockly，文字模板不包含这些信息。
+                                            <Thumb xml={chainXml([c])} maxWidth={322} maxHeight={30} />
+                                        ) : <CandidateBlock block={c} />}
                                     </button>
                                 ))}
                             </div>

@@ -80,6 +80,21 @@ export const SelfPanel: React.FC<{
     const words = model.words?.(view);
     const cast = String(d.cast ?? 'auto');
     const mode = receiveMode(d);
+    // 灯随造型切换，暂时没出现在场景里的组仍要能调整。
+    const weights = new Map<string, number>();
+    if (Array.isArray(d.lightGroups)) {
+        for (const pair of d.lightGroups) {
+            if (Array.isArray(pair) && typeof pair[0] === 'string') weights.set(pair[0], Number(pair[1]) || 0);
+        }
+    }
+    const groups = new Set(m.listLights().map(l => String(l.d.lightGroup ?? '').trim()).filter(Boolean));
+    for (const name of weights.keys()) groups.add(name);
+    const setWeight = (name: string, value: number): void => {
+        const next = new Map(weights);
+        if (value > 0) next.set(name, value);
+        else next.delete(name);
+        set({lightGroups: [...next]}, `lightGroups:${name}`);
+    };
 
     /* 法线贴图：跟着造型存。卡片头选着文件夹就写在文件夹那层（这组共用一张），否则写在这张造型自己那层。 */
     const mapLayer = kind === 'folder' ? layerId : objects.costumeScope(costume);
@@ -109,6 +124,19 @@ export const SelfPanel: React.FC<{
                         disabled={readOnly}
                     />
                 </Row>
+                {groups.size || own(['lightGroups']) ? (
+                    <>
+                        <Row label={t('灯组接收')} {...state(['lightGroups'])}>
+                            <Note>{t('0% 不接收，100% 全部接收')}</Note>
+                        </Row>
+                        {[...groups].map(name => (
+                            <Row key={name} label={name} title={name} off={mode === 'none'}>
+                                <Num value={weights.get(name) ?? 0} min={0} max={100} suffix="%" disabled={readOnly}
+                                    onChange={v => setWeight(name, v)} />
+                            </Row>
+                        ))}
+                    </>
+                ) : null}
                 <Row label={t('自发光')} {...state(['emission'])} title={t('在黑暗中保持亮度，超过 100% 产生泛光')}>
                     <Num value={num(d, 'emission', 0)} min={0} max={400} hard={[0, 800]} suffix="%" disabled={readOnly}
                         onChange={v => set({emission: v}, 'emission')} />

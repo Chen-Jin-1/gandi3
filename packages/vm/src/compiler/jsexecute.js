@@ -844,7 +844,14 @@ const execute = thread => {
     thread.executing = true;
     const loopBody = thread.loopBody;
     if (loopBody === null) {
-        thread.generator.next();
+        const entry = thread.generator;
+        if (typeof entry === 'function') {
+            // 同步入口不需要每次分配 RunOnce。调用前先摘掉，保持重入或异常时只执行一次。
+            thread.generator = FINISHED_ENTRY;
+            entry(thread);
+        } else {
+            entry.next();
+        }
     } else {
         // 停在「重复执行」末尾的 yield 上：恢复生成器等于把身体跑一遍，直接调（见 jsgen 的 DIRECT_LOOP_BLOCKERS）。
         try {
@@ -852,13 +859,15 @@ const execute = thread => {
         } catch (e) {
             // 走生成器时抛错会让生成器结束，这条线程以后什么都不做；这里照样把它关掉，而不是下一帧再抛一次。
             thread.loopBody = null;
-            thread.generator.return();
+            if (thread.generator && typeof thread.generator.return === 'function') thread.generator.return();
+            else thread.generator = FINISHED_ENTRY;
             throw e;
         }
     }
     thread.executing = false;
 };
 
+const FINISHED_ENTRY = Object.freeze({next () {}});
 const threadStack = [];
 const saveGlobalState = () => {
     threadStack.push(globalState.thread);
@@ -883,10 +892,10 @@ const insertRuntime = source => {
  * @param {string} source The string to evaluate.
  * @returns {*} The result of evaluating the string.
  */
-const scopedEval = source => {
+const scopedEval = (source, kernels) => {
     const withRuntime = insertRuntime(source);
     try {
-        return new Function('globalState', withRuntime)(globalState);
+        return new Function('globalState', '$kernels', withRuntime)(globalState, kernels);
     } catch (e) {
         globalState.log.error('was unable to compile script', withRuntime);
         throw e;

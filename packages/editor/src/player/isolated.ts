@@ -2,6 +2,7 @@ import {assetHost} from '@/config/site';
 import {setPlayerBridge} from '@/client/mode';
 import {extensionHost} from './extensionHost';
 import mediaFrame from './mediaFrame.js?raw';
+import {mountDomFrame} from './domFrame';
 import {capture} from './capture';
 import type {MountReleaseOptions} from '@/embed/types';
 import {StageAudio, rasterize} from './media';
@@ -87,6 +88,9 @@ const workerSession = (
                 el.appendChild(frame);
                 break;
             }
+            case 'domFrame':
+                mountDomFrame(stage.canvas, message.id, message.port, signal);
+                break;
             case 'extension':
                 extensions.attach(message.id, message.port);
                 break;

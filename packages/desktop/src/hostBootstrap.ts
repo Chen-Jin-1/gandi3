@@ -512,6 +512,8 @@ export const installHost = async (): Promise<void> => {
         isMaximized() {
             return appWindow.isMaximized().catch(() => isWindowMaximized());
         },
+        isAlwaysOnTop: () => appWindow.isAlwaysOnTop(),
+        setAlwaysOnTop: (pinned: boolean) => appWindow.setAlwaysOnTop(pinned),
         onMaximizedChanged: onWindowMaximizedChanged,
         platform: detectPlatform()
     };

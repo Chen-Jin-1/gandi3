@@ -2,6 +2,8 @@ import {setVisibility} from '@/worker-runtime/workerShims';
 import '@/bufferShim';
 import '@/uuidShim';
 import VM from 'scratch-vm';
+import {workerStage} from '../../worker-runtime/gpuStage';
+import {numericPool} from '../../worker-runtime/numericPool';
 import Renderer from 'scratch-render';
 import ScratchStorage from 'scratch-storage';
 import svgRenderer from 'scratch-svg-renderer';
@@ -51,6 +53,8 @@ const configureStorage = (vm: Any, host: string): void => {
 
 const boot = async ({canvas, data, port, assetHost, trusted}: Boot, send: Send): Promise<void> => {
     const vm = new VM();
+    vm.runtime.numericWorkers = numericPool();
+    const gpuStage = await workerStage(canvas, vm.runtime);
     vm.setIsPlayerOnly(true);
     vm.setCompilerOptions({enabled: true, warpTimer: true});
     configureStorage(vm, assetHost);
@@ -63,36 +67,43 @@ const boot = async ({canvas, data, port, assetHost, trusted}: Boot, send: Send):
     if (typeof self.requestAnimationFrame !== 'function') throw new Unsupported('Worker frame scheduling unavailable');
     let renderer;
     try {
-        renderer = new Renderer(canvas);
+        renderer = new Renderer(gpuStage?.webgl || canvas);
     } catch (error) {
         if (!Renderer.isSupported(canvas)) throw new Unsupported('Worker WebGL unavailable');
         throw error;
     }
+    renderer.gpuStage = gpuStage;
     renderer.setLayerGroupOrdering(['background', 'video', 'pen', 'sprite']);
     vm.attachRenderer(renderer);
     renderer.setStageSize(-240, 240, -180, 180);
     Object.assign(canvas, {clientWidth: 480, clientHeight: 360});
+    if (gpuStage) Object.assign(gpuStage.webgl, {clientWidth: 480, clientHeight: 360});
     renderer.resize(480, 360);
 
     let nextImage = 0;
     type Raster = Extract<Command, {type: 'raster'}>;
     const rasters = new Map<number, (result: Raster) => void>();
     const queued: Array<() => void> = [];
-    renderer.createSVGSkinAsync = async (text: string, center?: number[]): Promise<number> => {
+    const raster = async (text: string): Promise<Raster> => {
         // Bound concurrent document decodes and transfers, especially for large backdrops.
         if (rasters.size >= 6) await new Promise<void>(resolve => queued.push(resolve));
-        const {image, resolution, x, y} = await new Promise<Raster>(resolve => {
+        const result = await new Promise<Raster>(resolve => {
             const id = ++nextImage;
             rasters.set(id, resolve);
             send({type: 'svg', id, text});
         });
+        queued.shift()?.();
+        return result;
+    };
+    renderer.rasterUI = async (text: string) => (await raster(text)).image;
+    renderer.createSVGSkinAsync = async (text: string, center?: number[]): Promise<number> => {
+        const {image, resolution, x, y} = await raster(text);
         try {
             const cx = center?.[0] ?? image.width / resolution / 2;
             const cy = center?.[1] ?? image.height / resolution / 2;
             return renderer.createBitmapSkin(image, resolution, [cx - x, cy - y]);
         } finally {
             image.close();
-            queued.shift()?.();
         }
     };
 
@@ -145,6 +156,7 @@ const boot = async ({canvas, data, port, assetHost, trusted}: Boot, send: Send):
                 style.height = height + 'px';
             }
             Object.assign(globalThis, {devicePixelRatio: Math.min(dpr, 4096 / Math.max(width, height))});
+            if (gpuStage) Object.assign(gpuStage.webgl, {clientWidth: width, clientHeight: height});
             renderer.resize(width, height);
             if (display) renderer.draw();
             return;
@@ -213,7 +225,9 @@ const boot = async ({canvas, data, port, assetHost, trusted}: Boot, send: Send):
     const size = inferStageSize(runtime);
     if (size) vm.setStageSize(size.width, size.height);
     display = stageDisplay(vm, send);
-    if (vm.extensionManager.isExtensionLoaded('WitCatInput')) fields = textFields(runtime, send);
+    if (vm.extensionManager.isExtensionLoaded('WitCatInput') || vm.extensionManager.isExtensionLoaded('gandiUI')) {
+        fields = textFields(runtime, send);
+    }
     runtime.on('STAGE_SIZE_CHANGED', (width: number, height: number) => send({type: 'size', width, height}));
     runtime.on('PROJECT_START', () => send({type: 'greenFlag'}));
     runtime.on('KEY_PRESSED', () => send({type: 'activity'}));

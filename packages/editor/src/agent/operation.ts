@@ -62,15 +62,18 @@ const changed = (isLoading: boolean): void => {
     for (const controller of active) controller.abort('Project changed');
     for (const listener of listeners) listener();
 };
-// PROJECT_LOADING fires before clear/dispose, not after the replacement is already installed.
-engine.vm.on('PROJECT_LOADING', () => {
-    identity = keptIdentity ?? {key: newKey(), seq: 0};
-    keptIdentity = null;
-    saveIdentity();
-    changed(true);
+// 独立播放器先装载 engine，依赖环里的这里会早于 engine 的初始化。等本轮模块求值结束，
+// 在 mountPlayer 的动态 import 返回之前接好监听。PROJECT_LOADING 仍早于 clear/dispose。
+queueMicrotask(() => {
+    engine.vm.on('PROJECT_LOADING', () => {
+        identity = keptIdentity ?? {key: newKey(), seq: 0};
+        keptIdentity = null;
+        saveIdentity();
+        changed(true);
+    });
+    engine.vm.on('PROJECT_LOADED', () => changed(false));
+    engine.vm.on('PROJECT_LOAD_FAILED', () => changed(false));
 });
-engine.vm.on('PROJECT_LOADED', () => changed(false));
-engine.vm.on('PROJECT_LOAD_FAILED', () => changed(false));
 
 export const createOperation = (signal?: AbortSignal, expectedGeneration = generation): OperationContext => {
     const controller = new AbortController();

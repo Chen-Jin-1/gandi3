@@ -2,6 +2,8 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
+import {getCurrentWebviewWindow} from '@tauri-apps/api/webviewWindow';
+import {listenForProjectDrop} from './projectDrop';
 import {open as openDialog} from '@tauri-apps/plugin-dialog';
 import BrandLogo, {BrandVersion} from '@/ui/BrandLogo';
 import {
@@ -529,7 +531,7 @@ const LauncherApp: React.FC = () => {
         } catch { /* ignore */ }
     };
 
-    const openEditor = async (
+    const openEditor = useCallback(async (
         path: string | null,
         failMsg: string,
         extra?: {
@@ -554,7 +556,12 @@ const LauncherApp: React.FC = () => {
         } catch (err) {
             showNotice(`${failMsg}：${String(err)}`);
         }
-    };
+    }, [showNotice]);
+
+    const [dropHint, setDropHint] = useState<string | null>(null);
+    const openLocal = useCallback((path: string) => openEditor(path, '打开失败'), [openEditor]);
+    useEffect(() => listenForProjectDrop(getCurrentWebviewWindow(), setDropHint, openLocal, showNotice),
+        [openLocal, showNotice]);
 
     const openProject = (item: ProjectItem): void => {
         if (item.collab?.deleted) {
@@ -654,7 +661,7 @@ const LauncherApp: React.FC = () => {
             filters: [{name: 'Gandi / Scratch 3 Project', extensions: ['sb3']}]
         });
         if (!selected || typeof selected !== 'string') return;
-        await openEditor(selected, '打开失败');
+        await openLocal(selected);
     };
 
     const addScanFolder = async (): Promise<void> => {
@@ -787,6 +794,7 @@ const LauncherApp: React.FC = () => {
 
     return (
         <div className="launcher">
+            {dropHint && <div className="project-drop-hint" role="status"><b>{dropHint}</b></div>}
             <div className="launcher-backdrop" aria-hidden="true" />
 
             {/* 左上角账号登录入口，登录后自动同步给所有打开的编辑器窗口。 */}
@@ -849,7 +857,7 @@ const LauncherApp: React.FC = () => {
                                 <button type="button" onClick={() => { void pickAndOpenLocalFile(); }}>
                                     {Icon.file}
                                     <b>打开文件</b>
-                                    <span>本地的 .sb3 作品</span>
+                                    <span>也可直接拖入 .sb3 文件</span>
                                 </button>
                             </li>
                             <li>

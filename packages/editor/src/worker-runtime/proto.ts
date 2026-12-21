@@ -10,6 +10,7 @@
  * `__proto.busy(ms)` 让主线程每帧空转 ms 毫秒，模拟编辑器界面很忙（React 重画、积木区拖动）。
  */
 import type {HostMessage} from './host';
+import {subscribe} from './snapshots';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -18,6 +19,17 @@ const canvas = document.getElementById('stage') as HTMLCanvasElement;
 let mode: 'main' | 'worker' | null = null;
 let worker: Worker | null = null;
 let mainHost: Any = null;
+let targets: string[] = [];
+let stream: ReturnType<typeof subscribe> | undefined;
+
+const watch = (ids: string[], shared?: boolean) => {
+    if (!worker || !targets.length) throw new Error('Boot the worker before subscribing');
+    stream?.close();
+    stream = ids.length ? subscribe(ids, shared) : undefined;
+    const request = stream?.request;
+    worker.postMessage({type: 'watch', request}, request ? [request.port] : []);
+    return request ? (request.shared ? 'shared' : 'transfer') : 'off';
+};
 
 const stats: Array<{steps: number; stepMs: number; maxStep: number; secs: number}> = [];
 let keyWaiter: ((value: number) => void) | null = null;
@@ -27,7 +39,7 @@ const errors: string[] = [];
 
 const onHostMessage = (msg: HostMessage | Any): void => {
     switch (msg.type) {
-    case 'ready': ready?.(msg.loadMs); break;
+    case 'ready': targets = msg.targets; ready?.(msg.loadMs); break;
     case 'stats': stats.push(msg); break;
     case 'keys': keyWaiter?.(msg.value); break;
     case 'pong': pongWaiter?.(msg.t); break;
@@ -100,6 +112,9 @@ const ping = async (): Promise<number> => {
 
 (window as Any).__proto = {
     boot,
+    targets: () => targets.slice(),
+    watch,
+    read: () => stream?.read() ?? null,
     greenFlag: () => send({type: 'greenFlag'}),
     stop: () => send({type: 'stop'}),
     pressSpace,

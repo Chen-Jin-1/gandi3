@@ -111,6 +111,9 @@ export interface EngineHooks {
      * 没接住的改动：报给开发者，不能只修不说。
      */
     onDrift?: (report: DriftReport) => void;
+    /** 覆盖本地独有的积木或字段之前，在本机保存可取回的版本。 */
+    beforeRepair?: () => Promise<void>;
+    onRepairFailure?: (error: unknown) => void;
 }
 
 const EMPTY: Record<string, never> = {};
@@ -527,7 +530,8 @@ export class SyncEngine {
             }
             this.blockEventThisTurn = true;
             queueMicrotask(() => { this.blockEventThisTurn = false; });
-            if (change?.[0] === 'update' && change[1] && typeof change[1] === 'object') {
+            const added = this.applying && change?.[0] === 'add' && Array.isArray(change[1]);
+            if (added || (change?.[0] === 'update' && change[1] && typeof change[1] === 'object')) {
                 const target = this.targetById(id);
                 if (target) {
                     const current = recordsFromVm(target.blocks._blocks);
@@ -537,7 +541,9 @@ export class SyncEngine {
                         pending = new Map();
                         snapshots.set(id, pending);
                     }
-                    for (const blockId of Object.keys(change[1])) {
+                    const ids = added ? change[1].map((block: Any) => block.id) : Object.keys(change[1]);
+                    for (const blockId of ids) {
+                        if (added && !current[blockId]) continue;
                         pending.set(blockId, current[blockId] ?? null);
                     }
                 }
@@ -1195,11 +1201,12 @@ export class SyncEngine {
             // 收集要等资源上传（await），这期间 VM 又可能被改：落远程之前把这些也收掉
             for (let i = 0; i < 4 && this.localDirty.size && !busy; i++) {
                 await this.collectLocal();
+                if (this.destroyed) return;
                 busy = !!this.hooks.busy?.();
             }
             // 地图同理：先收本地的，再落别人的
             this.collectTilemaps();
-            if (busy) {
+            if (busy || this.localDirty.size) {
                 window.setTimeout(() => this.schedule(), 120);
             } else if (this.remoteDirty.size || this.remoteTargetsChanged) {
                 await this.applyRemote();
@@ -1346,7 +1353,7 @@ export class SyncEngine {
                 this.collectTarget(t, y, parts, assets);
             }
         }, LOCAL);
-        this.repairHalfAttached();
+        await this.repairHalfAttached();
         await Promise.all(uploads);
     }
 
@@ -1392,25 +1399,49 @@ export class SyncEngine {
         }
     }
 
-    private repairHalfAttached (): void {
+    private async repairHalfAttached (): Promise<void> {
         if (!this.repair.size) {
             return;
         }
         const ids = [...this.repair];
         this.repair.clear();
+        for (const id of ids) {
+            if (this.destroyed) return;
+            const t = this.targetById(id);
+            const y = this.r.targets.get(id);
+            if (t && y) {
+                const recs = readBlocks(table(y, 'blocks'));
+                const fromDoc = recordsFromVm(deriveBlocks(recs));
+                await this.repairBlocks(t, recs, recordsFromVm(t.blocks._blocks), fromDoc, 'half-attached');
+            }
+        }
+    }
+
+    private async repairBlocks (t: Any, records: Record<string, BlockRecord>, local: Record<string, BlockRecord>,
+        fromDoc: Record<string, BlockRecord>, kind: DriftReport['kind']): Promise<void> {
+        const editable = !this.readOnly && this.hooks.canEditBlocks?.() !== false;
+        if (editable && this.hooks.beforeRepair && Object.keys(local).some(id => !sameRecord(local[id], fromDoc[id]))) {
+            // 存盘会让出执行权。期间继续收用户事件，不在 applying 状态下等待。
+            const shape = stableJson(t.blocks._blocks);
+            try {
+                await this.hooks.beforeRepair();
+            } catch (error) {
+                if (!this.destroyed) this.hooks.onRepairFailure?.(error);
+                return;
+            }
+            if (this.destroyed || this.targetById(t.id) !== t) return;
+            const y = this.r.targets.get(t.id);
+            if (!y || this.hooks.busy?.() || stableJson(t.blocks._blocks) !== shape ||
+                !sameRecord(records, readBlocks(table(y, 'blocks')))) {
+                this.schedule();
+                return;
+            }
+        }
+        if (editable) this.reportDrift(kind, t, local, fromDoc, halfAttached(t.blocks._blocks));
         this.applying++;
         try {
-            for (const id of ids) {
-                const t = this.targetById(id);
-                const y = this.r.targets.get(id);
-                if (t && y) {
-                    const recs = readBlocks(table(y, 'blocks'));
-                    const fromDoc = recordsFromVm(deriveBlocks(recs));
-                    this.reportDrift('half-attached', t, recordsFromVm(t.blocks._blocks), fromDoc, true);
-                    this.applyBlocks(t, recs);
-                    this.setBase(id, 'blocks', fromDoc);
-                }
-            }
+            this.applyBlocks(t, records);
+            this.setBase(t.id, 'blocks', fromDoc);
         } finally {
             this.applying--;
         }
@@ -1826,7 +1857,8 @@ export class SyncEngine {
             if (listChanged || [...dirty].some(([id, parts]) => this.isStageId(id) &&
                 (parts.has('variables') || parts.has('values')))) this.syncUnloadedSceneVars();
             if (listChanged) {
-                await this.applyTargetList(dirty, initial);
+                const before = initial ? null : new Set(this.allTargets().map(t => t.id));
+                await this.applyTargetList(dirty, initial, before);
                 this.setBase('__list', 'ids', this.allTargets().map(t => t.id));
             }
             /*
@@ -1951,11 +1983,22 @@ export class SyncEngine {
      * 改动在交错里丢了（本地那一下既没写进文档、也没被文档覆盖）。按文档落回 VM —— 文档是各端
      * 一致的那份，按它来两边就一样。拖动中不做（VM 是半截）。
      */
-    private audit (): void {
-        if (this.destroyed || this.applying || this.flushing || this.localDirty.size || this.remoteDirty.size ||
+    private async audit (): Promise<void> {
+        if (this.destroyed || this.applying || this.flushing || this.localDirty.size || this.remoteDirty.size || this.remoteTargetsChanged ||
             this.hooks.busy?.()) {
             return;
         }
+        this.flushing = true;
+        try {
+            await this.auditTargets();
+        } catch (error) {
+            this.hooks.log?.('[collab] audit failed', error);
+        } finally {
+            this.flushing = false;
+        }
+    }
+
+    private async auditTargets (): Promise<void> {
         for (const t of this.allTargets()) {
             const y = this.r.targets.get(t.id);
             if (!y) {
@@ -1971,17 +2014,9 @@ export class SyncEngine {
             if (sameRecord(local, fromDoc) && !half) {
                 continue;
             }
-            // 没有改积木权限的人本地改了积木：写不进文档，按文档改回去是预期内的，不是漏洞，不报
-            if (!this.readOnly && this.hooks.canEditBlocks?.() !== false) {
-                this.reportDrift('drift', t, local, fromDoc, half);
-            }
-            this.applying++;
-            try {
-                this.applyBlocks(t, recs);
-            } finally {
-                this.applying--;
-            }
-            this.setBase(t.id, 'blocks', fromDoc);
+            await this.repairBlocks(t, recs, local, fromDoc, 'drift');
+            if (this.destroyed || this.localDirty.size || this.remoteDirty.size || this.remoteTargetsChanged ||
+                this.hooks.busy?.()) return;
         }
         /*
          * 工作区和 VM 也对一遍：本地一次拖放和远程改动交错时，Blockly 手上画的形状可能和 VM 的结果
@@ -2049,7 +2084,8 @@ export class SyncEngine {
         return !!(this.r.targets.get(id)?.get('props') as PropsRecord | undefined)?.isStage;
     }
 
-    private async applyTargetList (dirty: Map<string, Set<Part>>, initial: boolean): Promise<void> {
+    private async applyTargetList (dirty: Map<string, Set<Part>>, initial: boolean,
+        before: Set<string> | null): Promise<void> {
         const want = sortByOrder([...this.r.targets.entries()]
             .map(([id, y]) => [id, (y.get('props') ?? {}) as PropsRecord] as [string, PropsRecord]));
         const scenes = this.runtime.scenes;
@@ -2089,6 +2125,11 @@ export class SyncEngine {
         }
         // 删
         for (const [id, t] of have) {
+            // 导入角色可能先装进 VM，稍后才发 targetsUpdate。只保护本轮新出现的角色，远端删除仍要生效。
+            if (before && !before.has(id) && !t.isStage && !this.r.targets.has(id) &&
+                !this.readOnly && this.hooks.canEditSpriteProps?.() !== false) {
+                this.localTargetsDuringApply.add(id);
+            }
             if (!this.r.targets.has(id) && !t.isStage && !this.localTargetsDuringApply.has(id) && this.targetById(id) === t) {
                 this.hooks.deleteTarget?.(t);
             }
@@ -2362,6 +2403,16 @@ export class SyncEngine {
     }
 
     private applyBlocks (t: Any, records: Record<string, BlockRecord>): void {
+        // 等待远程素材时本地可能刚粘贴一整串积木。保留仍在 VM 中、旧底里没有的新块，
+        // 否则重建会先删掉它们，recoverLocalDuringApply 随后会误判为用户主动删除。
+        const pending = this.localBlocksDuringApply.get(t.id);
+        if (pending?.size) {
+            const base = (this.getBase(t.id, 'blocks') ?? {}) as Record<string, BlockRecord>;
+            records = {...records};
+            for (const [id, block] of pending) {
+                if (block && t.blocks._blocks[id] && !(id in base) && !(id in records)) records[id] = block;
+            }
+        }
         const want = deriveBlocks(records);
         this.noteDetached(t);
         const blocks = t.blocks;

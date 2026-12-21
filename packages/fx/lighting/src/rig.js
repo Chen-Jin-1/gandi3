@@ -31,6 +31,7 @@ export const LIGHT_DEFAULTS = {
     dx: 0,                  // 相对挂点的偏移（本地坐标，y 向下）
     dy: 0,
     type: 'point',          // point | spot（以后只加值）
+    lightGroup: '',        // 空组照亮所有对象，有组名时只照亮接收该组的对象
     color: '#ffc27a',
     intensity: 140,         // %，滑条 0–600
     radius: 200,            // 范围
@@ -58,6 +59,7 @@ export const SCENE_LIGHT_DEFAULTS = (() => {
 export const MATERIAL_NS = 'lighting';
 
 export const MATERIAL_DEFAULTS = {
+    lightGroups: [],       // [组名, 接收百分比] 列表
     receive: 100,           // 受光 %：0 就是不受光，保持原样
     receiveLights: 100,     // 受灯光 %：远景调低，只吃环境光和日月光，不被前景的火把照亮
     emission: 0,            // 自发光 %：黑暗里也亮，超过 100 会泛光
@@ -189,6 +191,23 @@ export function createLightRig (runtime, lighting) {
 /** 灯在运行时里的键：角色 id + 这一件的 id（和 createLightRig 里的一致）。 */
 export const rigLightKey = (target, itemId) => `rig:${target.id}:${itemId}`;
 
+// 高级画笔 v2 的画布用单独的绘制对象。克隆体共用本体的画布，不能轮流覆盖它。
+export const canvasOf = target => target.isOriginal === false ? undefined :
+    target.getCustomState?.('CCW.CanvasV2')?.drawableID;
+
+export const groupWeights = data => {
+    const weights = new Map();
+    if (Array.isArray(data)) {
+        for (const pair of data) {
+            if (!Array.isArray(pair) || typeof pair[0] !== 'string') continue;
+            const name = pair[0].trim();
+            const value = Number(pair[1]);
+            if (name && Number.isFinite(value) && value > 0) weights.set(name, Math.min(value, 100));
+        }
+    }
+    return weights;
+};
+
 export function createMaterialRig (runtime, lighting) {
     const applied = new WeakMap();
     return createRigSync(runtime, {
@@ -198,7 +217,7 @@ export function createMaterialRig (runtime, lighting) {
         active: () => true,
         // 隐藏的角色不画，材质留着不碍事；拆了再建反而要重交一遍法线贴图
         hiddenPolicy: 'keep',
-        apply (target, d) {
+        apply (target, d, at, {changed}) {
             /*
              * 法线贴图存在各张造型自己那一层，改的不一定是现在穿着的这张：存档版本一变就让运行时
              * 把这只角色的贴图重新对一遍（播放器里版本恒 0，等于只在第一次对）。
@@ -206,10 +225,12 @@ export function createMaterialRig (runtime, lighting) {
             const key = `${d.receive}|${d.relief}|${d.emission}|${d.receiveLights}|${d.cast}|${d.shape}|${d.lift}|${d.height}|` +
                 `${d.stand}|${d.shadow}|${d.normalFlipY}|${target.drawableID}|${target.currentCostume}|` +
                 `${storeVersionOf(target)}|${String(d.normalMap || '').length}`;
-            if (applied.get(target) === key) {
+            const canvas = canvasOf(target);
+            const last = applied.get(target);
+            if (!changed && last && last.key === key && last.canvas === canvas) {
                 return;
             }
-            applied.set(target, key);
+            applied.set(target, {key, canvas});
             lighting.setMaterial(target, d);
         },
         remove (target) {

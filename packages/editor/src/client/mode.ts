@@ -211,6 +211,8 @@ export interface HostWindowControls {
     minimize: () => void;
     close: () => void;
     isMaximized: () => Promise<boolean>;
+    isAlwaysOnTop?: () => Promise<boolean>;
+    setAlwaysOnTop?: (pinned: boolean) => Promise<void>;
     onMaximizedChanged: (handler: (maximized: boolean) => void) => () => void;
     platform?: 'windows' | 'macos' | 'linux';
 }

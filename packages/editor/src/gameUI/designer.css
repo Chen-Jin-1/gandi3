@@ -1,0 +1,241 @@
+.gui-panel {
+    container: game-ui / size;
+    height: 100%;
+    width: 100%;
+    overflow: auto;
+}
+.gui-start {
+    margin: auto;
+    max-width: 380px;
+    padding: 32px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    color: var(--g-text);
+}
+.gui-start img { width: 88px; }
+.gui-start h2 { font-size: 18px; margin: 18px 0 0; }
+.gui-start p { color: var(--g-text-dim); line-height: 1.7; }
+.gui-start button { background: var(--g-accent); color: white; border: 0; border-radius: 7px; padding: 9px 16px; cursor: pointer; }
+.gui-designer, .gui-picker {
+    color: var(--g-text);
+    background: var(--g-panel-solid, var(--g-panel));
+    font-size: 13px;
+}
+.gui-picker {
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--g-border);
+    border-radius: 14px;
+    box-shadow: 0 22px 70px #0005;
+}
+.gui-designer {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+    position: relative;
+    outline: none;
+    min-height: 370px;
+}
+.gui-tree { grid-column: 1; width: clamp(180px, 17cqw, 265px); }
+.gui-inspector { grid-column: 3; width: clamp(246px, 23cqw, 326px); }
+.gui-picker::backdrop { background: #090d1b99; }
+.gui-designer :is(footer, .gui-path, .gui-library button, .gui-shelf > div), .gui-controls :is(label, h3, strong),
+.gui-picker-head, .gui-skin {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.gui-controls label, .gui-designer footer, .gui-picker-head { justify-content: space-between; }
+.gui-designer header {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    border-bottom: 1px solid var(--g-border);
+    padding: 6px 10px;
+}
+.gui-designer header .gui-tools { margin-left: auto; align-items: center; }
+.gui-designer header .gui-tools small { color: var(--g-text-dim); margin-right: 5px; }
+.gui-designer header .gui-tabs button:not(.selected) { background: transparent; border-color: transparent; }
+.gui-designer header .gui-tools .gui-apply:disabled { background: var(--g-page); color: var(--g-text-dim); border-color: var(--g-border); opacity: 1; }
+.gui-designer[data-left="false"] .gui-tree, .gui-designer[data-right="false"] .gui-inspector { display: none; }
+.gui-controls strong { font-size: 16px; }
+.gui-designer aside { padding: 10px 12px; overflow: auto; scrollbar-width: thin; }
+.gui-controls h3, .gui-controls summary {
+    margin: 6px 0 10px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.gui-controls summary { cursor: pointer; }
+.gui-controls details { border-top: 1px solid var(--g-border); margin-top: 13px; padding-top: 6px; }
+.gui-controls fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.gui-controls :is(button, input, select, textarea) {
+    color: inherit;
+    min-width: 0;
+    background: var(--g-page);
+    border: 1px solid var(--g-border);
+    font: inherit;
+    border-radius: 7px;
+    padding: 5px 8px;
+    min-height: 31px;
+}
+.gui-controls textarea { width: 100%; height: 68px; resize: vertical; }
+.gui-controls :is(button, select) { cursor: pointer; }
+.gui-controls button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+.gui-controls button svg { flex-shrink: 0; width: 15px; height: 15px; }
+.gui-controls button:hover:not(:disabled) { border-color: var(--g-accent); }
+.gui-controls :disabled { opacity: .65; cursor: default; }
+.gui-controls button.selected, .gui-designer .gui-apply {
+    background: var(--g-accent);
+    color: white;
+    border-color: transparent;
+}
+.gui-tabs, .gui-tools, .gui-value, .gui-create, .gui-unit, .gui-zoom {
+    display: flex;
+    gap: 5px;
+    justify-content: flex-end;
+}
+.gui-library button { justify-content: start; width: 100%; border-color: transparent; background: transparent; }
+.gui-library button span, .gui-skin button span, .gui-assets small, .gui-thumbs span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.gui-library button span { flex: 1; text-align: left; }
+.gui-library .gui-create button { padding-inline: 3px; gap: 1px; background: var(--g-page); justify-content: center; }
+.gui-library .gui-unit button + button { width: auto; padding: 3px; color: var(--g-accent); }
+.gui-library h3:not(:first-child) { border-top: 1px solid var(--g-border); padding-top: 15px; margin-top: 12px; }
+.gui-library small { opacity: .75; }
+.gui-controls p, .gui-controls small { font-size: 12px; line-height: 1.65; }
+.gui-controls p, .gui-shelf small, .gui-path small { color: var(--g-text-dim); }
+.gui-designer main {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--g-page);
+    border-inline: 1px solid var(--g-border);
+}
+.gui-path, .gui-palette, .gui-designer footer, .gui-shelf { flex-shrink: 0; }
+.gui-path { padding: 4px 10px; font-size: 12px; overflow-x: auto; scrollbar-width: thin; white-space: nowrap; }
+.gui-path button { background: transparent; border-color: transparent; padding-inline: 3px; }
+.gui-path small { margin-left: auto; }
+.gui-path input { width: 66px; }
+.gui-path select { max-width: 150px; }
+.gui-path span, .gui-path b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gui-palette { display: flex; margin-left: auto; gap: 4px; }
+.gui-paint { flex: 1; min-height: 0; }
+.gui-paint .p2 { --p2-lane-l: 8px; --p2-lane-r: 8px; }
+.gui-paint .p2-lane { left: 8px; right: 8px; top: 10px; bottom: 10px; align-content: flex-start; }
+.gui-paint .p2-hud { position: absolute; right: 5px; bottom: 4px; }
+.gui-paint .p2-zoom > :nth-child(-n+3) { display: none; }
+.gui-paint .p2-tools { flex-wrap: wrap; max-width: 100%; }
+.gui-designer .gui-tree { display: flex; flex-direction: column; }
+.gui-library { flex: none; }
+.gui-native-layers { flex: 1; min-height: 210px; display: flex; --p2-layers-w: 100%; }
+.gui-native-layers .p2-layers { width: 100%; }
+.gui-native-layers .p2-layers-head { padding-inline: 3px; }
+.gui-design-host { margin-inline: -8px; }
+.gui-properties { position: sticky; top: -10px; z-index: 3; background: var(--g-panel-solid, var(--g-panel)); padding-block: 6px; border-bottom: 1px solid var(--g-border); }
+.gui-properties .gui-tabs button { flex: 1; }
+.gui-inspector:has(.gui-design-host:not([hidden])) { width: clamp(275px, 23cqw, 326px); }
+.gui-designer .gui-path .gui-palette { margin-left: auto; }
+.gui-path .gui-palette button { border-color: var(--g-border); padding-inline: 8px; }
+.gui-paint .p2-toolbar { max-width: 100%; }
+.gui-designer .gui-path { flex-wrap: wrap; }
+.gui-designer .gui-path > span { max-width: 9em; }
+.gui-designer .gui-path > b { max-width: 11em; }
+.gui-surface {
+    position: relative;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    background: radial-gradient(circle, #8993a745 1px, transparent 1px) 0 0 / 18px 18px;
+}
+.gui-surface canvas {
+    display: block;
+    background: var(--g-panel);
+    box-shadow: 0 4px 20px #0002;
+    touch-action: none;
+}
+.gui-surface.scoped canvas { background: transparent; box-shadow: none; }
+.gui-surface p { position: absolute; pointer-events: none; }
+.gui-zoom { position: absolute; right: 12px; bottom: 12px; gap: 1px; font-size: 12px; }
+.gui-shelf { padding: 9px 14px; border-top: 1px solid var(--g-border); background: var(--g-panel); }
+.gui-assets { margin-top: 7px; overflow-x: auto; scrollbar-width: thin; }
+.gui-assets button { flex: 0 0 68px; }
+.gui-assets button, .gui-thumbs button { flex-direction: column; gap: 1px; }
+.gui-assets small, .gui-thumbs span { max-width: 100%; }
+.gui-assets img, .gui-thumbs img, .gui-skin img { object-fit: contain; width: 100%; height: 36px; pointer-events: none; }
+.gui-designer footer { padding: 7px 12px; color: var(--g-text-dim); font-size: 12px; }
+.gui-designer footer b { color: #e77a59; overflow-wrap: anywhere; }
+.gui-controls label { margin: 6px 0; font-size: 12px; }
+.gui-controls label > :is(input, select, .gui-value), .gui-skin > button:first-of-type { flex: 0 0 58%; width: 58%; }
+.gui-designer .gui-value input { width: 100%; }
+.gui-designer .gui-value input[type=color] { width: 38px; padding: 2px; }
+.gui-controls label input[type=checkbox] { flex-basis: 18px; height: 18px; min-height: 0; }
+.gui-inspector .gui-tools { margin: 10px 0; }
+.gui-inspector .gui-tools > * { flex: 1; }
+.gui-wide { width: 100%; margin: 3px 0; }
+.gui-curve { height: 72px; width: 100%; background: var(--g-page); border-radius: 6px; }
+.gui-skin { margin: 6px 0; font-size: 12px; }
+.gui-skin > span { margin-right: auto; }
+.gui-skin img { width: 28px; height: 28px; }
+.gui-picker { width: min(690px, 80vw); padding: 18px; }
+.gui-picker-head { margin-bottom: 12px; }
+.gui-picker-head input { flex: 1; }
+.gui-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; overflow: auto; max-height: 56vh; }
+.gui-thumbs img { height: 72px; }
+.gui-thumbs button { overflow: hidden; }
+.gui-thumbs button div { width: 100%; }
+@container game-ui (max-width: 1160px) {
+    .gui-controls button { padding-inline: 5px; }
+    .gui-library .gui-create svg { display: none; }
+    .gui-designer aside { padding: 6px 9px; }
+    .gui-designer .gui-palette { padding: 3px; gap: 2px; margin-inline: 3px; }
+    .gui-designer .gui-palette select { padding-inline: 2px; }
+    .gui-designer .gui-path { gap: 4px; }
+}
+@container game-ui (max-width: 850px) {
+    .gui-designer:not([data-left="true"]) .gui-tree { display: none; }
+    .gui-designer header .gui-tools small, .gui-designer footer span { display: none; }
+    .gui-designer .gui-path small { display: none; }
+}
+@container game-ui (max-width: 640px) {
+    .gui-designer:not([data-right="true"]) .gui-inspector { display: none; }
+    .gui-designer aside {
+        position: absolute;
+        grid-row: 2;
+        grid-column: 1 / -1;
+        background: var(--g-panel-solid, var(--g-panel));
+        inset-block: 0;
+        z-index: 2;
+        box-shadow: 0 4px 18px #0003;
+    }
+    .gui-designer .gui-inspector { right: 0; }
+    .gui-designer header { padding: 4px; gap: 4px; }
+    .gui-designer header button { font-size: 12px; }
+}
+@container game-ui (max-height: 740px) {
+    .gui-assets img { height: 26px; }
+    .gui-shelf { padding: 5px 10px; }
+    .gui-shelf > div:first-child { display: none; }
+    .gui-path { padding-block: 1px; }
+}

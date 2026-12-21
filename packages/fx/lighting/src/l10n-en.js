@@ -42,6 +42,9 @@ export const EN = {
     '在 x [X] y [Y] 放一盏 [PRESET] 叫 [NAME]': 'at x [X] y [Y] place a [PRESET] named [NAME]',
     '把灯 [NAME] 移到 x [X] y [Y]': 'move light [NAME] to x [X] y [Y]',
     '删除灯 [NAME]': 'remove light [NAME]',
+    '灯组1': 'group1',
+    '把 [NAME] 的灯组设为 [GROUP]': 'set [NAME] light group to [GROUP]',
+    '把我对灯组 [GROUP] 的接收设为 [VALUE] %': 'set my reception of light group [GROUP] to [VALUE] %',
     '灯1': 'light1',
 
     /* 画面 */

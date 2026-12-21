@@ -137,6 +137,10 @@ export const convertTerrainMask = (from: TerrainMode, to: TerrainMode, mask: num
     if (from === to) {
         return mask;
     }
+    // 按边和边角模式互换时，过渡方向也跟着换。
+    if (mask > 255 && from !== 'corner' && to !== 'corner') {
+        return convertTerrainMask(from, to, mask & 255) | (convertTerrainMask(from, to, mask >>> 8) << 8);
+    }
     // 先都换成整套的八位：上 1、右上 2、右 4、右下 8、下 16、左下 32、左 64、左上 128
     let blob = mask;
     if (from === 'edge') {

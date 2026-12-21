@@ -88,8 +88,22 @@ const compile = (thread, sources = null) => {
         procedures[key] = compileSpecialized(script, key, descriptor);
     }
 
+    // 保留全部工厂供异步过程和发布使用；同步启动只绑定入口能直接或间接调用的版本。
+    const needed = new Set(entry.calls);
+    let variableIds = entry.variableIds && new Set(entry.variableIds);
+    for (const key of needed) {
+        const factory = procedures[key];
+        if (!factory) continue;
+        for (const child of factory.calls) needed.add(child);
+        if (!factory.variableIds) variableIds = null;
+        else if (variableIds) for (const id of factory.variableIds) variableIds.add(id);
+    }
     return {
+        invalidated: false,
         startingFunction: entry,
+        bindings: Array.from(needed),
+        variableIds,
+        procedureCodes: Object.values(ir.procedures).map(proc => proc.procedureCode),
         procedures,
         executableHat: ir.entry.executableHat,
         // 边沿 hat 的条件单独编成普通函数，运行时不建线程就能轮询（见 edge-predicate.js）

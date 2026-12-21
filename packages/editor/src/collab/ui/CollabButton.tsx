@@ -8,7 +8,7 @@ import {t, tm} from '@/i18n';
 import {toast} from '@/ui/toast';
 import {clientBridge, type HostDesktopCollabLaunch} from '@/client/mode';
 import {
-    collabPresence, flushCollab, getCollabState, joinRoom, leaveRoom, onCollabState, prepareCollabOffline
+    collabPresence, closeCurrentRoom, confirmCollabWrites, getCollabState, joinRoom, onCollabState, prepareCollabOffline
 } from '../session';
 import {api, ApiError, authRevision, errorMessage, onAuthChanged, signedIn} from '../client/api';
 import {CLOSE_UNAUTHORIZED} from '../client/provider';
@@ -57,7 +57,7 @@ const PeerAvatar: React.FC<{peer: Peer; followed: boolean; onClick: (e: React.Mo
 const STATUS_TEXT: Record<string, string> = {
     connecting: tm('连接中'),
     syncing: tm('同步中'),
-    synced: tm('已同步'),
+    synced: tm('已连接'),
     offline: tm('已离线，恢复连接后将自动合并'),
     closed: tm('已断开'),
     joining: tm('正在进入')
@@ -161,20 +161,27 @@ const CollabButton: React.FC = () => {
             // 拉取云端最新作品后立即写回本地 .sb3
             try {
                 await prepareCollabOffline();
+                if (launch.autoClose && !desktopAuth.syncLocalNow) throw new Error('local save unavailable');
                 await desktopAuth.syncLocalNow?.();
             } catch (syncErr) {
                 console.warn('[collab] initial local sync failed', syncErr);
+                if (launch.autoClose) {
+                    toast.error(t('未能将云端作品保存到本地，已取消关闭协作：{message}', {message: errorMessage(syncErr)}));
+                    return;
+                }
             }
             if (launch.autoClose && launch.role === 'owner') {
                 const confirmed = window.confirm(
                     t('已将云端最新作品拉取并保存到本地。确定立即删除云端协作数据并关闭协作吗？')
                 );
                 if (confirmed) {
-                    await flushCollab();
+                    if (!await confirmCollabWrites()) {
+                        toast.error(t('未能确认云端写入，已取消关闭协作。请保留本地副本并稍后重试。'));
+                        return;
+                    }
                     await prepareCollabOffline();
                     await desktopAuth.syncLocalNow?.();
-                    await api.deleteRoom(launch.roomId);
-                    leaveRoom();
+                    await closeCurrentRoom(launch.roomId);
                     await desktopAuth.onRoomClosed?.(launch.roomId);
                     toast.info(t('已将云端作品保存到本地并关闭协作'), {life: 4000});
                 }

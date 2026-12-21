@@ -1,4 +1,4 @@
-globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
+globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-20T15:51:55.036Z';
 (() => {
   // core/src/l10n.js
   function uiText(text2, params) {
@@ -1064,6 +1064,8 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
     dy: 0,
     type: "point",
     // point | spot（以后只加值）
+    lightGroup: "",
+    // 空组照亮所有对象，有组名时只照亮接收该组的对象
     color: "#ffc27a",
     intensity: 140,
     // %，滑条 0–600
@@ -1098,6 +1100,8 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
   })();
   var MATERIAL_NS = "lighting";
   var MATERIAL_DEFAULTS = {
+    lightGroups: [],
+    // [组名, 接收百分比] 列表
     receive: 100,
     // 受光 %：0 就是不受光，保持原样
     receiveLights: 100,
@@ -1219,6 +1223,19 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
     });
   }
   var rigLightKey = (target, itemId) => `rig:${target.id}:${itemId}`;
+  var canvasOf = (target) => target.isOriginal === false ? void 0 : target.getCustomState?.("CCW.CanvasV2")?.drawableID;
+  var groupWeights = (data) => {
+    const weights = /* @__PURE__ */ new Map();
+    if (Array.isArray(data)) {
+      for (const pair of data) {
+        if (!Array.isArray(pair) || typeof pair[0] !== "string") continue;
+        const name = pair[0].trim();
+        const value = Number(pair[1]);
+        if (name && Number.isFinite(value) && value > 0) weights.set(name, Math.min(value, 100));
+      }
+    }
+    return weights;
+  };
   function createMaterialRig(runtime, lighting) {
     const applied = /* @__PURE__ */ new WeakMap();
     return createRigSync(runtime, {
@@ -1228,12 +1245,14 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
       active: () => true,
       // 隐藏的角色不画，材质留着不碍事；拆了再建反而要重交一遍法线贴图
       hiddenPolicy: "keep",
-      apply(target, d) {
+      apply(target, d, at, { changed }) {
         const key = `${d.receive}|${d.relief}|${d.emission}|${d.receiveLights}|${d.cast}|${d.shape}|${d.lift}|${d.height}|${d.stand}|${d.shadow}|${d.normalFlipY}|${target.drawableID}|${target.currentCostume}|${storeVersionOf(target)}|${String(d.normalMap || "").length}`;
-        if (applied.get(target) === key) {
+        const canvas = canvasOf(target);
+        const last = applied.get(target);
+        if (!changed && last && last.key === key && last.canvas === canvas) {
           return;
         }
-        applied.set(target, key);
+        applied.set(target, { key, canvas });
         lighting.setMaterial(target, d);
       },
       remove(target) {
@@ -3024,7 +3043,9 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
       if (!p || !Number.isInteger(target?.drawableID)) {
         return;
       }
-      p.setDrawable(target.drawableID, d ? {
+      const groups = d && groupWeights(d.lightGroups);
+      const params = d ? {
+        groups: groups.size ? [...groups].sort(([a], [b]) => a < b ? -1 : 1) : null,
         receive: num3(d.receive, 100) / 100,
         relief: num3(d.relief, 100) / 100,
         emission: num3(d.emission, 0) / 100,
@@ -3035,7 +3056,17 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
         // 法线贴图的强度并进了立体感：着色器里两个数相乘，这一个恒为 1
         normal: 1,
         flipY: Boolean(d.normalFlipY)
-      } : null);
+      } : null;
+      p.setDrawable(target.drawableID, params);
+      const canvas = canvasOf(target);
+      if (Number.isInteger(canvas)) {
+        p.setDrawable(canvas, params && {
+          ...params,
+          upright: false,
+          back: true,
+          shadow: params.shadow === "none" ? "none" : "pixel"
+        });
+      }
     }
     /* ---------------------------------------------------------------- 停止、读档 */
     /** 清掉一个场景里积木的全部改动（等渐变的积木全部放行）。 */
@@ -3284,6 +3315,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
       const add = (d, x, y, size, direction, seed2, owner, gain) => {
         out.push({
           type: d.type === "spot" ? "spot" : "point",
+          group: String(d.lightGroup || "").trim(),
           x,
           y,
           color: hexToRgb(d.color),
@@ -3390,6 +3422,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
       };
       put(lights.length);
       for (const l of lights) {
+        put(l.group);
         put(l.shader);
         put(l.shaderParams ? l.shaderParams.join() : "");
         put(l.x);
@@ -3489,6 +3522,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
       if (this._preview.light && this._preview.light.on !== false) {
         const d = this._preview.light;
         lights.push({
+          group: String(d.lightGroup || "").trim(),
           type: d.type === "spot" ? "spot" : "point",
           x: num3(d.x),
           y: num3(d.y),
@@ -3762,6 +3796,9 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
     "\u5728 x [X] y [Y] \u653E\u4E00\u76CF [PRESET] \u53EB [NAME]": "at x [X] y [Y] place a [PRESET] named [NAME]",
     "\u628A\u706F [NAME] \u79FB\u5230 x [X] y [Y]": "move light [NAME] to x [X] y [Y]",
     "\u5220\u9664\u706F [NAME]": "remove light [NAME]",
+    "\u706F\u7EC41": "group1",
+    "\u628A [NAME] \u7684\u706F\u7EC4\u8BBE\u4E3A [GROUP]": "set [NAME] light group to [GROUP]",
+    "\u628A\u6211\u5BF9\u706F\u7EC4 [GROUP] \u7684\u63A5\u6536\u8BBE\u4E3A [VALUE] %": "set my reception of light group [GROUP] to [VALUE] %",
     "\u706F1": "light1",
     /* 画面 */
     "\u8BA9 [PROP] [ONOFF]": "turn [PROP] [ONOFF]",
@@ -3990,6 +4027,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
           PROP: menu("lightProps", "intensity"),
           VALUE: num4(0)
         }),
+        cmd("setLightGroup", "\u628A [NAME] \u7684\u706F\u7EC4\u8BBE\u4E3A [GROUP]", { NAME: mine(), GROUP: text(t("\u706F\u7EC41")) }),
         cmd("setLightColor", "\u628A [NAME] \u7684\u989C\u8272\u8BBE\u4E3A [COLOR]", { NAME: mine(), COLOR: color("#ff5a4d") }),
         cmd("setLightShader", "\u628A [NAME] \u7684\u7740\u8272\u5668\u8BBE\u4E3A [CODE]", { NAME: mine(), CODE: menu("shaderFiles", "") }),
         cmd("setLightParam", "\u628A [NAME] \u7684\u7740\u8272\u5668\u53C2\u6570 [INDEX] \u8BBE\u4E3A [VALUE]", { NAME: mine(), INDEX: num4(0), VALUE: num4(0) }),
@@ -4023,6 +4061,7 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
         }),
         rep("screenValue", "\u753B\u9762\u7684 [PROP]", { PROP: menu("screenProps", "exposure") }, { compile: { sync: true, returns: "number" } }),
         fold("\u6211", true),
+        cmd("setGroupReceive", "\u628A\u6211\u5BF9\u706F\u7EC4 [GROUP] \u7684\u63A5\u6536\u8BBE\u4E3A [VALUE] %", { GROUP: text(t("\u706F\u7EC41")), VALUE: num4(100) }, me),
         cmd("setMine", "\u628A\u6211\u7684 [PROP] \u8BBE\u4E3A [VALUE]", { PROP: menu("myProps", "emission"), VALUE: num4(150) }, me),
         cmd("changeMine", "\u628A\u6211\u7684 [PROP] \u589E\u52A0 [VALUE]", { PROP: menu("myProps", "emission"), VALUE: num4(10) }, me),
         wait("fadeMine", "\u5728 [SECONDS] \u79D2\u5185\u628A\u6211\u7684 [PROP] \u53D8\u4E3A [VALUE]", {
@@ -4162,6 +4201,10 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
         waits.push(this.lighting.fadeLamp(found.stage, name, key, value, seconds));
       }
       return waitAll(waits);
+    },
+    setLightGroup(args, util) {
+      if (args.GROUP == null || args.NAME == null) return;
+      this._write(this._find(util, args.NAME), () => ({ lightGroup: String(args.GROUP).trim() }));
     },
     setLightColor(args, util) {
       const hex = parseColor(args.COLOR);
@@ -4398,6 +4441,15 @@ globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
       this.lighting.flashAt(this.lighting.stageFor(util.target), x, y, hex, clampProp(LIGHT_RANGES, "radius", radius));
     },
     /* ---------------------------------------------------------------- 我 */
+    setGroupReceive(args, util) {
+      const name = String(args.GROUP ?? "").trim();
+      const value = numberOf(args.VALUE);
+      if (!name || value === null || util.target.isStage) return;
+      const groups = groupWeights(this.materialRig.dataFor(util.target).lightGroups);
+      if (value > 0) groups.set(name, Math.min(100, value));
+      else groups.delete(name);
+      this.materialRig.override(util.target, { lightGroups: [...groups] });
+    },
     setMine(args, util) {
       const key = myPropOf(args.PROP);
       const value = numberOf(args.VALUE);

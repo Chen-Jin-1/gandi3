@@ -6,6 +6,7 @@ import {SCENE_STYLES, STYLE_KEYS, findStyle} from './styles.js';
 import {LIGHT_PRESETS, findPreset} from './model.js';
 import {LIGHT_RANGES, SCENE_RANGES, MATERIAL_RANGES, clampProp} from './runtime.js';
 import {EXTENSION_ID} from './constants.js';
+import {groupWeights} from './rig.js';
 import {EN} from './l10n-en.js';
 
 /**
@@ -172,6 +173,7 @@ export function lightingBlocks (ext) {
             wait('fadeLight', '在 [SECONDS] 秒内把 [NAME] 的 [PROP] 变为 [VALUE]', {
                 SECONDS: num(1), NAME: mine(), PROP: menu('lightProps', 'intensity'), VALUE: num(0)
             }),
+            cmd('setLightGroup', '把 [NAME] 的灯组设为 [GROUP]', {NAME: mine(), GROUP: text(t('灯组1'))}),
             cmd('setLightColor', '把 [NAME] 的颜色设为 [COLOR]', {NAME: mine(), COLOR: color('#ff5a4d')}),
             cmd('setLightShader', '把 [NAME] 的着色器设为 [CODE]', {NAME: mine(), CODE: menu('shaderFiles', '')}),
             cmd('setLightParam', '把 [NAME] 的着色器参数 [INDEX] 设为 [VALUE]', {NAME: mine(), INDEX: num(0), VALUE: num(0)}),
@@ -201,6 +203,7 @@ export function lightingBlocks (ext) {
             rep('screenValue', '画面的 [PROP]', {PROP: menu('screenProps', 'exposure')}, {compile: {sync: true, returns: 'number'}}),
 
             fold('我', true),
+            cmd('setGroupReceive', '把我对灯组 [GROUP] 的接收设为 [VALUE] %', {GROUP: text(t('灯组1')), VALUE: num(100)}, me),
             cmd('setMine', '把我的 [PROP] 设为 [VALUE]', {PROP: menu('myProps', 'emission'), VALUE: num(150)}, me),
             cmd('changeMine', '把我的 [PROP] 增加 [VALUE]', {PROP: menu('myProps', 'emission'), VALUE: num(10)}, me),
             wait('fadeMine', '在 [SECONDS] 秒内把我的 [PROP] 变为 [VALUE]', {
@@ -353,6 +356,10 @@ export const lightingMethods = {
             waits.push(this.lighting.fadeLamp(found.stage, name, key, value, seconds));
         }
         return waitAll(waits);
+    },
+    setLightGroup (args, util) {
+        if (args.GROUP == null || args.NAME == null) return;
+        this._write(this._find(util, args.NAME), () => ({lightGroup: String(args.GROUP).trim()}));
     },
     setLightColor (args, util) {
         const hex = parseColor(args.COLOR);
@@ -592,6 +599,15 @@ export const lightingMethods = {
 
     /* ---------------------------------------------------------------- 我 */
 
+    setGroupReceive (args, util) {
+        const name = String(args.GROUP ?? '').trim();
+        const value = numberOf(args.VALUE);
+        if (!name || value === null || util.target.isStage) return;
+        const groups = groupWeights(this.materialRig.dataFor(util.target).lightGroups);
+        if (value > 0) groups.set(name, Math.min(100, value));
+        else groups.delete(name);
+        this.materialRig.override(util.target, {lightGroups: [...groups]});
+    },
     setMine (args, util) {
         const key = myPropOf(args.PROP);
         const value = numberOf(args.VALUE);

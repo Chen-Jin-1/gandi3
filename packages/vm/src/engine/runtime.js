@@ -2955,6 +2955,7 @@ class Runtime extends EventEmitter {
      * @private
      */
     _noteThreadsCompacted (oldLength) {
+        if (oldLength !== this.threads.length) this.sequencer._sleepList = null;
         if (this.threads === this._tiThreads && this._tiLength === oldLength) this._tiLength = this.threads.length;
     }
 
@@ -3065,7 +3066,7 @@ class Runtime extends EventEmitter {
      * @return {!Thread} The newly created thread.
      */
     _pushThread (id, target, opts) {
-        const thread = new Thread(id);
+        const thread = new Thread(id, true);
         thread.target = target;
         thread.stackClick = Boolean(opts && opts.stackClick);
         thread.updateMonitor = Boolean(opts && opts.updateMonitor);
@@ -3078,7 +3079,6 @@ class Runtime extends EventEmitter {
             thread.hatParam = opts.hatParam;
         }
 
-        thread.initStack(id);
         this._appendThread(thread);
         this._listThread(thread);
         this._threadsVersion++;
@@ -3120,7 +3120,7 @@ class Runtime extends EventEmitter {
      * @return {Thread} The restarted thread.
      */
     _restartThread (thread) {
-        const newThread = new Thread(thread.topBlock);
+        const newThread = new Thread(thread.topBlock, true);
         newThread.target = thread.target;
         newThread.stackClick = thread.stackClick;
         newThread.updateMonitor = thread.updateMonitor;
@@ -3130,7 +3130,6 @@ class Runtime extends EventEmitter {
         if (thread.hatParam) {
             newThread.hatParam = thread.hatParam;
         }
-        newThread.initStack(thread.topBlock);
         // 原来是 threads.indexOf：一帧给一千个还在跑的接收者重发广播，每个都要扫一遍整张表
         const i = this._threadIndex(thread);
         // tw: when a thread is restarted, we have to check whether the previous script was attempted to be compiled.
@@ -3232,6 +3231,7 @@ class Runtime extends EventEmitter {
         return (
             thread.status === Thread.STATUS_PROMISE_WAIT ||
             thread.status === Thread.STATUS_YIELD_TICK ||
+            (thread.sleepDuration > 0 && thread.timer && this.currentMSecsFor(thread) - thread.timer.startTime < thread.sleepDuration) ||
             !this.isActiveThread(thread)
         );
     }
@@ -3319,10 +3319,7 @@ class Runtime extends EventEmitter {
      *     (uppercased) value. Scripts are visited in the same order as without it.
      */
     allScriptsByOpcodeDo (opcode, f, optTarget, optSceneId, optMatch) {
-        let targets = this.executableTargets;
-        if (optTarget) {
-            targets = [optTarget];
-        }
+        const targets = this.executableTargets;
         // '*' 是跨场景角色的归属，它与任何场景互通，所以拿它当过滤条件等于不过滤
         const sceneId = (optSceneId && optSceneId !== SHARED_SCENE_ID) ? optSceneId : null;
         // 暂停的场景连 hat 都不收（边沿 hat 每帧全量轮询，收下来也只会堆一批跑不动的线程）。
@@ -3337,17 +3334,19 @@ class Runtime extends EventEmitter {
         // clones in a row), so "same container as the one before" misses on every target. Each container
         // also remembers its answer for this call, marked with a token only this call has; the scripts of a
         // container cannot change while the call walks the list, since started threads run afterwards.
-        const token = {};
-        for (let t = targets.length - 1; t >= 0; t--) {
-            const target = targets[t];
+        // 单个克隆体启动时没有第二个容器需要复用，省去临时数组和标记对象。
+        const token = optTarget ? null : {};
+        for (let t = optTarget ? 0 : targets.length - 1; t >= 0; t--) {
+            const target = optTarget || targets[t];
             // 场景定域：别的场景的 target 一律跳过，跨场景角色（'*'）永远收得到
             if (sceneId !== null && target.sceneId !== sceneId && target.sceneId !== SHARED_SCENE_ID) continue;
-            if (paused !== null && paused.has(target.sceneId)) continue;
+            if (paused !== null && paused.has(target.sceneId) &&
+                !(opcode === 'gandiUI_when' && this.gameUI && this.gameUI.paused.has(target.sceneId))) continue;
             let scripts;
             const blocks = target.blocks;
             if (blocks === lastBlocks) {
                 scripts = lastScripts;
-            } else if (blocks._hatMemoToken === token) {
+            } else if (token && blocks._hatMemoToken === token) {
                 scripts = blocks._hatMemoScripts;
                 lastBlocks = blocks;
                 lastScripts = scripts;
@@ -3356,10 +3355,12 @@ class Runtime extends EventEmitter {
                     BlocksRuntimeCache.getScriptsMatching(blocks, opcode, optMatch.field, optMatch.value) :
                     null;
                 if (scripts === null) scripts = BlocksRuntimeCache.getScripts(blocks, opcode);
-                blocks._hatMemoToken = token;
-                blocks._hatMemoScripts = scripts;
-                lastBlocks = blocks;
-                lastScripts = scripts;
+                if (token) {
+                    blocks._hatMemoToken = token;
+                    blocks._hatMemoScripts = scripts;
+                    lastBlocks = blocks;
+                    lastScripts = scripts;
+                }
             }
             for (let j = 0; j < scripts.length; j++) {
                 f(scripts[j], target);
@@ -3422,6 +3423,8 @@ class Runtime extends EventEmitter {
             match = {field, value: optMatchFields[field]};
         }
 
+        // 同一次广播里克隆体共用接收帽的形参表。每个线程仍拿到独立的参数对象。
+        const bindings = Array.isArray(hatParam) ? new Map() : null;
         // Consider all scripts, looking for hats with opcode `requestedHatOpcode`.
         this.allScriptsByOpcodeDo(requestedHatOpcode, (script, target) => {
             const {
@@ -3448,7 +3451,16 @@ class Runtime extends EventEmitter {
                 }
             }
 
-            const scriptParam = Array.isArray(hatParam) ? bindBroadcastParams(target.blocks, topBlockId, hatParam) : hatParam;
+            let scriptParam = hatParam;
+            if (bindings) {
+                const bound = bindings.get(script);
+                if (typeof bound === 'undefined') {
+                    scriptParam = bindBroadcastParams(target.blocks, topBlockId, hatParam);
+                    bindings.set(script, scriptParam);
+                } else {
+                    scriptParam = bound && {...bound};
+                }
+            }
 
             if (hatMeta.restartExistingThreads) {
                 // If `restartExistingThreads` is true, we should stop
@@ -3701,22 +3713,25 @@ class Runtime extends EventEmitter {
         if (!factory) return null;
         const record = Thread.scriptRecord(target, topBlockId);
         const edge = record.edge;
+        // 跨场景角色的条件工厂也捕获舞台；前台切换后不能再读上一幕的变量。
+        const sceneId = target.sceneId;
+        const foreground = typeof sceneId === 'string' && sceneId !== '*' ? null : this.getForegroundStage();
         if (edge && edge.result === result && edge.variables === target.variables &&
-            edge.epoch === this.compiledInstanceEpoch && edge.sceneId === target.sceneId) {
+            this.canKeepBindings(edge) && edge.sceneId === sceneId && edge.foreground === foreground) {
             return edge.fn;
         }
         probe.target = target;
         probe.topBlock = topBlockId;
         probe.blockContainer = blocks;
         const fn = factory(probe);
-        const sceneId = target.sceneId;
-        record.edge = (typeof sceneId === 'string' && sceneId !== '*') ? {
+        record.edge = {
+            foreground,
             result,
             variables: target.variables,
             epoch: this.compiledInstanceEpoch,
             sceneId,
             fn
-        } : null;
+        };
         return fn;
     }
 
@@ -4409,6 +4424,7 @@ class Runtime extends EventEmitter {
 
     stopAll () {
         this.invalidateCompiledInstances();
+        if (this.gameUI) this.gameUI.reset();
         // Emit stop event to allow blocks to clean up any state.
         // 逐个调、各自兜住：扩展的停止回调抛错时，EventEmitter 会把错误一路抛出 stopAll，
         // 下面的清克隆体、停线程都不做了，绿旗也跟着断在半路（作品点了没反应）。
@@ -4449,6 +4465,7 @@ class Runtime extends EventEmitter {
             this.threads[i]._ti = -1;
         }
         this.threads = [];
+        this.sequencer._sleepList = null;
         this._tiThreads = this.threads;
         this._tiLength = 0;
         this._listedCount = 0;
@@ -4637,6 +4654,7 @@ class Runtime extends EventEmitter {
         this.stepFollowTargets();
         // 延迟的场景切换落在这里：新场景的线程当帧计入运行状态、当帧画出来，setEditingTarget 的 glow 重置也赶在 _updateGlows 之前
         this.scenes.stepPending();
+        if (this.gameUI) this.gameUI.step();
         this._updateGlows(doneThreads);
         // Add done threads so that even if a thread finishes within 1 frame, the green
         // flag will still indicate that a script ran.
@@ -4978,9 +4996,21 @@ class Runtime extends EventEmitter {
     /**
      * Stop handing compiled functions that earlier threads used to new threads: whatever their factories
      * looked up is looked up again. See Thread.instantiate.
+     * @param {string=} variableId 只有这一个变量发生改变时传入。
      */
-    invalidateCompiledInstances () {
+    invalidateCompiledInstances (variableId) {
         this.compiledInstanceEpoch++;
+        // 只记最后一次变更，避免长期保存已删除的变量。跨过多次变更则保守重绑。
+        this._changedVariable = variableId;
+    }
+
+    // 工厂若按名称查变量或捕获扩展对象，就没有完整的 id 清单，仍走原路径。
+    canKeepBindings (instance) {
+        if (instance.epoch === this.compiledInstanceEpoch) return true;
+        if (instance.epoch !== this.compiledInstanceEpoch - 1 || typeof this._changedVariable !== 'string' ||
+            !instance.result.variableIds || instance.result.variableIds.has(this._changedVariable)) return false;
+        instance.epoch = this.compiledInstanceEpoch;
+        return true;
     }
 
     /**
@@ -5218,6 +5248,11 @@ class Runtime extends EventEmitter {
             target.createComment(uid(), null, text, 50, 50, 350, 170, false);
         }
         this.emitProjectChanged();
+    }
+
+    // 编辑器按空闲时间片推进，不要求播放器或 Worker 提供浏览器调度 API。
+    idleCompile () {
+        return require('../compiler/idle-compile')(this);
     }
 
     /**
@@ -6366,6 +6401,7 @@ class Runtime extends EventEmitter {
     currentMSecsFor (thread) {
         const scenes = this.scenes;
         if (!scenes || !scenes.pausedClock) return this.currentMSecs;
+        if (thread && thread.hatParam && thread.hatParam.gandiUI) return this._baseMSecs;
         return this._baseMSecs - scenes.pausedTotalOf(thread);
     }
 

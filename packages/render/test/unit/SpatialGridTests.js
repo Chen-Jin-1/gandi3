@@ -505,3 +505,69 @@ tap.test('SpatialGrid 的反向索引：大量进出格子后每个桶里的条�
     t.equal(bad, 0);
     t.end();
 });
+
+tap.test('动态克隆体只遍历邻居，碰撞结果和全表一致，保持克隆顺序', t => {
+    const r = makeRenderer();
+    const rand = makeRand(729);
+    const skin = new TestSkin(0, 12, 12, rand);
+    const ids = Array.from({length: 180}, () => {
+        const id = r.createDrawable('sprite');
+        r._allDrawables[id].skin = skin;
+        return id;
+    }).reverse();
+    const byId = new Map(ids.map((id, i) => [id, i]));
+    let reduced = 0;
+    let mismatches = 0;
+    for (let f = 0; f < 10; f++) {
+        r._collisionFrame++;
+        for (const id of ids) {
+            const d = r._allDrawables[id];
+            d.updatePosition([rand() * 460 - 230, rand() * 340 - 170]);
+            d.updateDirection(rand() * 360);
+            d.updateVisible(rand() > 0.15);
+        }
+        for (const id of ids) {
+            const near = r.nearbyCloneIndices(id, byId);
+            if (!near) continue;
+            const list = near.map(i => ids[i]);
+            if (list.length < ids.length / 2) reduced++;
+            if (near.some((value, i) => i && near[i - 1] >= value)) mismatches++;
+            if (r.isTouchingDrawables(id, list) !== r.isTouchingDrawables(id, ids)) mismatches++;
+        }
+    }
+    t.equal(reduced, 1800);
+    t.equal(mismatches, 0);
+    r.isTouchingDrawables = () => true;
+    t.equal(r.nearbyCloneIndices(ids[0], byId), null);
+    t.end();
+});
+
+tap.test('整批运动和分步更新的变换与碰撞一致，跟随层和自定义更新不走批处理', t => {
+    const r = makeRenderer();
+    const skin = new TestSkin(0, 12, 15, makeRand(3));
+    const ids = Array.from({length: 3}, () => {
+        const id = r.createDrawable('sprite');
+        r._allDrawables[id].skin = skin;
+        return id;
+    });
+    const [a, b, ref] = ids;
+    const d = r._allDrawables[a];
+    const grid = r._spatialSync();
+    t.ok(r.canBatchMotion(a));
+    const before = d._collisionGen;
+    r.updateMotionBatch(2, ids, [31.25, 31.25], [17.5, 17.5], [127, 127], [90, 90], [65, 65]);
+    t.equal(d._collisionGen, before + 1);
+    t.ok(grid.queue.includes(d));
+    r.updateDrawablePosition(ref, [31.25, 17.5]);
+    r.updateDrawableDirectionScale(ref, 127, [90, 65]);
+    t.same(Array.from(d.getUniforms().u_modelMatrix), Array.from(r._allDrawables[ref].getUniforms().u_modelMatrix));
+    t.ok(r.isTouchingDrawables(a, [b]));
+    r.updateMotionBatch(1, ids, [-80], [-80], null);
+    t.notOk(r.isTouchingDrawables(a, [b]));
+    d._followers = new Set();
+    t.notOk(r.canBatchMotion(a));
+    d._followers = null;
+    r.updateDrawablePosition = () => {};
+    t.notOk(r.canBatchMotion(a));
+    t.end();
+});

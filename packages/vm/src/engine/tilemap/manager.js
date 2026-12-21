@@ -2791,8 +2791,13 @@ class TilemapManager {
         if (map.revision !== before) this.refreshSprite(target.sprite);
         if (slot < 0) return [];
         const data = layer.data();
-        return terrainLib.terrainEdits((c, r) => data.get(c, r), tileset, terrain, slot, points, on, map, vertices,
-            this._cellOwner(target, map));
+        const owner = this._cellOwner(target, map);
+        const edits = terrainLib.terrainEdits((c, r) => data.get(c, r), tileset, terrain, slot, points, on, map, vertices, owner);
+        if (!edits.length) return edits;
+        // 地形笔还没落到地图上。按本笔结果重算其他地形，一起交给调用方写入和撤销。
+        const pending = new Map(edits.map(([c, r, value]) => [`${c},${r}`, value]));
+        const read = (c, r) => pending.get(`${c},${r}`) ?? data.get(c, r);
+        return edits.concat(this._refreshNeighbours(target, map, edits, read, owner, terrain));
     }
 
     /**
@@ -2828,16 +2833,18 @@ class TilemapManager {
      */
     terrainRefresh (target, map, layer, points) {
         if (!grid.flat(map)) return [];
-        const store = this.storeOf(target);
         const data = layer.data();
-        const read = (c, r) => data.get(c, r);
-        const owner = this._cellOwner(target, map);
+        return this._refreshNeighbours(target, map, points, (c, r) => data.get(c, r), this._cellOwner(target, map));
+    }
+
+    _refreshNeighbours (target, map, points, read, owner, painted) {
+        const store = this.storeOf(target);
         let edits = [];
         for (let slot = 0; slot < map.tilesets.length; slot++) {
             const tileset = map.tilesets[slot] ? store.getTileset(map.tilesets[slot]) : null;
             if (!tileset) continue;
             for (const terrain of tileset.terrains) {
-                if (terrain.mode === 'corner') continue;
+                if (terrain === painted || terrain.mode === 'corner') continue;
                 edits = edits.concat(terrainLib.terrainEdits(read, tileset, terrain, slot, points, null, map, false, owner));
             }
         }

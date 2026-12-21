@@ -47,13 +47,14 @@ const Icon: React.FC<{state: SaveState}> = ({state}) => {
     );
 };
 
-const SaveStatus: React.FC<{tracker: DirtyTracker; onSave?: () => void}> = ({tracker, onSave}) => {
+const SaveStatus: React.FC<{tracker: DirtyTracker; onSave?: () => void; showLabel?: boolean}> = ({tracker, onSave, showLabel}) => {
     const state = useSyncExternalStore(tracker.subscribe, tracker.state);
     const label = t(LABEL[state]);
     return (
         <button type="button" className={`save-status is-${state}`} aria-label={label} title={label}
             disabled={state !== 'unsaved' || !onSave} onClick={onSave}>
             <Icon state={state} />
+            {showLabel ? (state === 'unsaved' ? t('未保存') : label) : null}
         </button>
     );
 };

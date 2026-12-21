@@ -3,6 +3,7 @@ import {inRange, type Command, type Pointer} from './protocol';
 
 export const stageInput = (vm: PlayerHandle['vm'], canvas: OffscreenCanvas) => {
     const runtime = vm.runtime;
+    const ui = () => (runtime as any).gameUI;
     const keys = new Map<string, Extract<Command, {type: 'key'}>>();
     const sticks = new Set<string>();
     const buttons = new Set<number>();
@@ -13,6 +14,7 @@ export const stageInput = (vm: PlayerHandle['vm'], canvas: OffscreenCanvas) => {
     };
     runtime.on('SCENE_WILL_SWITCH', cancelDrag);
     const release = (): void => {
+        ui()?.blur();
         cancelDrag();
         for (const {key, code, keyCode} of keys.values()) {
             vm.postIOData('keyboard', keyCode === undefined ? {key, isDown: false} : {key, code, keyCode, isDown: false});
@@ -30,6 +32,7 @@ export const stageInput = (vm: PlayerHandle['vm'], canvas: OffscreenCanvas) => {
         const point = {x: x * clientWidth, y: y * clientHeight, canvasWidth: clientWidth, canvasHeight: clientHeight};
         const sx = (x - 0.5) * runtime.stageWidth;
         const sy = (0.5 - y) * runtime.stageHeight;
+        if (button === 0 && !drag && ui()?.pointer(action, x, y)) return;
         if (action === 'move') {
             if (drag) {
                 const target = runtime.getTargetById(drag.id);
@@ -73,7 +76,7 @@ export const stageInput = (vm: PlayerHandle['vm'], canvas: OffscreenCanvas) => {
             break;
         case 'wheel':
             if (inRange(msg.x, -100000, 100000) && inRange(msg.y, -100000, 100000)) {
-                vm.postIOData('mouseWheel', {deltaX: msg.x, deltaY: msg.y});
+                if (!ui()?.wheel(msg.y)) vm.postIOData('mouseWheel', {deltaX: msg.x, deltaY: msg.y});
             }
             break;
         case 'key': {
@@ -81,6 +84,7 @@ export const stageInput = (vm: PlayerHandle['vm'], canvas: OffscreenCanvas) => {
             if (typeof down !== 'boolean' || typeof key !== 'string' || !key || key.length > 64 ||
                 (code !== undefined && (typeof code !== 'string' || code.length > 64)) ||
                 (keyCode !== undefined && (!Number.isInteger(keyCode) || !inRange(keyCode, 0, 65535)))) return;
+            if (down && ui()?.key(key)) return;
             if (down && keys.size >= 128 && !keys.has(key)) return;
             if (down) keys.set(key, msg);
             else keys.delete(key);

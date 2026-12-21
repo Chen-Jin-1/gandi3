@@ -83,7 +83,7 @@ const VIEWS = ['side', 'top', 'oblique'];
 const UPRIGHT_LIFT = 2;
 
 const DEFAULT_DRAWABLE = Object.freeze({
-    receive: 1, relief: 1, emission: 0, local: 1, shadow: 'pixel', back: true, upright: false, normal: 1, flipY: false
+    groups: '', receive: 1, relief: 1, emission: 0, local: 1, shadow: 'pixel', back: true, upright: false, normal: 1, flipY: false
 });
 // How a sprite takes shadows: not at all, per pixel, or one value for the whole sprite.
 const SHADOW_MODES = {none: 0, pixel: 1, whole: 2};
@@ -117,6 +117,7 @@ class LightingPipeline {
 
         this._scene = {...DEFAULT_SCENE};
         this._lights = [];
+        this._receivers = new Map();
         /** Lights added by other extensions (particles...), by their key. */
         this._extraLights = new Map();
         // 挡光体：光照扩展每步整表给一份（setOccluders），别的来源（瓦片地图）各按自己的键另给
@@ -340,6 +341,7 @@ class LightingPipeline {
             return;
         }
         const next = {
+            groups: params.groups ? JSON.stringify(params.groups) : '',
             receive: clamp(finite(params.receive, 1), 0, 1),
             relief: clamp(finite(params.relief, 1), 0, 4),
             emission: clamp(finite(params.emission, 0), 0, 16),
@@ -353,6 +355,7 @@ class LightingPipeline {
         const had = drawable._lighting;
         const keys = Object.keys(DEFAULT_DRAWABLE);
         if (had && keys.every(k => had[k] === next[k])) return;
+        if (next.groups) next.weights = new Map(params.groups);
         drawable._lighting = keys.every(k => DEFAULT_DRAWABLE[k] === next[k]) ? null : next;
         this._touch();
     }
@@ -552,8 +555,53 @@ class LightingPipeline {
         return framebuffer;
     }
 
+    // 相同的灯组和比例共用一套光照贴图。只切换取样的贴图，不重排角色或重复绘制场景。
+    _collectReceivers () {
+        const receivers = this._receivers;
+        receivers.clear();
+        if (!this._lights.some(l => l && l.group)) return;
+        const active = new Set(this._lights.map(l => l && l.group));
+        for (const id of this._renderer._drawList) {
+            const drawable = this._renderer._allDrawables[id];
+            const p = drawable && drawable._lighting;
+            if (!p || !p.groups || !p.receive || !p.local || !drawable._visible || receivers.has(p.groups)) continue;
+            for (const name of p.weights.keys()) {
+                if (active.has(name)) {
+                    receivers.set(p.groups, {weights: p.weights});
+                    break;
+                }
+            }
+        }
+    }
+
+    _releaseReceiver (r) {
+        const gl = this._gl;
+        gl.deleteFramebuffer(r.lightFramebuffer);
+        for (const t of [r.light, r.direction, r.shadowed]) gl.deleteTexture(t.texture);
+    }
+
+    _receiverTargets (t) {
+        const gl = this._gl;
+        const pool = t.receivers;
+        while (pool.length > this._receivers.size) this._releaseReceiver(pool.pop());
+        let i = 0;
+        for (const receiver of this._receivers.values()) {
+            if (!pool[i]) {
+                const make = () => this._texture(t.lightWidth, t.lightHeight);
+                const r = {light: make(), direction: make(), shadowed: make()};
+                // 空气光晕是全屏的，分组灯不能把它叠到其他组上。
+                r.lightFramebuffer = this._framebuffer([r.light, r.direction, t.halo, r.shadowed]);
+                gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.NONE, gl.COLOR_ATTACHMENT3]);
+                pool.push(r);
+            }
+            receiver.target = pool[i++];
+        }
+    }
+
     _ensureTargets (width, height) {
-        const scale = this._scene.resolution;
+        // 限制额外三张半浮点贴图的总面积（约 96 MiB），不改变场景和画布分辨率。
+        const scale = this._receivers.size ? Math.min(this._scene.resolution,
+            Math.sqrt(4194304 / (this._receivers.size * width * height))) : this._scene.resolution;
         const lightWidth = Math.max(1, Math.ceil(width * scale));
         const lightHeight = Math.max(1, Math.ceil(height * scale));
         const t = this._targets;
@@ -586,6 +634,7 @@ class LightingPipeline {
             lightWidth,
             lightHeight,
             scene,
+            receivers: [],
             sceneFramebuffer: this._framebuffer([scene]),
             light,
             direction,
@@ -610,6 +659,7 @@ class LightingPipeline {
             gl.deleteTexture(texture.texture);
             if (texture.framebuffer) gl.deleteFramebuffer(texture.framebuffer);
         }
+        for (const r of t.receivers) this._releaseReceiver(r);
         gl.deleteFramebuffer(t.sceneFramebuffer);
         gl.deleteFramebuffer(t.lightFramebuffer);
         gl.deleteFramebuffer(t.maskFramebuffer);
@@ -628,6 +678,7 @@ class LightingPipeline {
      */
     forgetContext () {
         this._targets = null;
+        this._receivers.clear();
         this._shadows.forgetContext();
         this._normals.clear();
         this._flatNormal = null;
@@ -817,7 +868,8 @@ class LightingPipeline {
                 data[o + 14] = sx - cx;
                 data[o + 15] = sy - cy;
                 // 普通灯已经在实例缓冲中，只给可能单独画遮罩的灯留计算数据。
-                if (light.shader || (light.shadows !== false && hasOccluders)) meta.push({
+                if (light.group || light.shader || (light.shadows !== false && hasOccluders)) meta.push({
+                    group: light.group,
                     index: count,
                     sx,
                     sy,
@@ -863,7 +915,9 @@ class LightingPipeline {
         const gl = this._gl;
         if (gl.isContextLost()) return false;
         if (!this._init()) return false;
+        this._collectReceivers();
         const t = this._ensureTargets(width, height);
+        this._receiverTargets(t);
         if (this.error) return false;
 
         const count = this._packLights(projection, t);
@@ -878,11 +932,13 @@ class LightingPipeline {
         if (!shadows.empty) {
             shadows.prepare(projection, lw, lh, this._unit, this._scene.view);
         }
+        let shadowCount = 0;
         for (const m of this._lightMeta) {
-            if (masked.length >= MAX_SHADOWED_LIGHTS) break;
+            // 分组灯超过阴影预算后仍要单独画，不能混入全局的实例批次。
+            if (shadowCount >= MAX_SHADOWED_LIGHTS && !m.group) continue;
             let slice = null;
             let objects = null;
-            if (m.shadows && !shadows.empty) {
+            if (shadowCount < MAX_SHADOWED_LIGHTS && m.shadows && !shadows.empty) {
                 const out = shadows.outOfWalls(m.cx, m.cy, m.owner, m.radius * 0.5);
                 m.shadowX = out ? out[0] : m.cx;
                 m.shadowY = out ? out[1] : m.cy;
@@ -890,8 +946,10 @@ class LightingPipeline {
                 objects = shadows.collectObjectsForPoint(m.cx, m.cy, m.radius, m.height, m.source, m.owner);
             }
             // A light with its own shader needs a draw of its own; the masked path is one draw per light.
-            if (slice || objects || (m.shader && this._customLight(m.shader))) {
-                masked.push({index: m.index, slice, objects, m});
+            const custom = m.shader && this._customLight(m.shader);
+            if (slice || objects || m.group || custom) {
+                if (slice || objects || custom) shadowCount++;
+                masked.push({index: m.index, slice, objects, m, custom});
             }
         }
         const sunOn = this._sunShadow.on && !shadows.empty;
@@ -901,11 +959,12 @@ class LightingPipeline {
         const sun = this._sunShadow;
         const sunObjects = sunOn && shadows.hasObjects ?
             shadows.collectObjectsForSun(sun.dx, sun.dy, sun.elevation, sun.half, lw, lh) : null;
-        if ((masked.length || sunOn) && !shadows.upload()) {
+        if ((shadowCount || sunOn) && !shadows.upload()) {
             this.error = shadows.error || 'shadow setup failed';
             return false;
         }
-        this.stats.shadowed = masked.length;
+        this.stats.shadowed = shadowCount;
+        this.stats.receiverSets = this._receivers.size;
         this.stats.edges = shadows.stats.edges;
 
         // 没有遮罩直接上传。有遮罩时连续搬运两盏遮罩灯之间的普通灯，两组各自保留原顺序。
@@ -927,10 +986,8 @@ class LightingPipeline {
         }
 
         // Light pass.
-        gl.bindFramebuffer(gl.FRAMEBUFFER, t.lightFramebuffer);
         gl.viewport(0, 0, lw, lh);
         gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
         if (count > 0) {
@@ -938,26 +995,33 @@ class LightingPipeline {
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, order, 0, count * FLOATS_PER_LIGHT);
             gl.bindBuffer(gl.ARRAY_BUFFER, null);
         }
-        if (plainCount > 0) {
+        const drawCommon = target => {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, target.lightFramebuffer);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            if (!plainCount) return;
             const program = this._programs.light;
             gl.useProgram(program.program);
             twgl.setUniforms(program, {u_size: [lw, lh]});
             gl.bindVertexArray(this._vao);
             gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, plainCount);
             gl.bindVertexArray(null);
-        }
+        };
+        drawCommon(t);
+        for (const r of t.receivers) drawCommon(r);
         if (masked.length > 0) {
             gl.enable(gl.SCISSOR_TEST);
-            masked.forEach(({slice, objects, m}, k) => {
+            masked.forEach(({slice, objects, m, custom}, k) => {
                 const x0 = Math.max(0, Math.floor(Math.min(m.cx, m.sx) - m.radius));
                 const y0 = Math.max(0, Math.floor(Math.min(m.cy, m.sy) - m.radius));
                 const x1 = Math.min(lw, Math.ceil(Math.max(m.cx, m.sx) + m.radius));
                 const y1 = Math.min(lh, Math.ceil(Math.max(m.cy, m.sy) + m.radius));
                 if (x1 <= x0 || y1 <= y0) return;
                 gl.scissor(x0, y0, x1 - x0, y1 - y0);
-                // Its mask...
-                gl.bindFramebuffer(gl.FRAMEBUFFER, t.maskFramebuffer);
-                gl.clear(gl.COLOR_BUFFER_BIT);
+                const needsMask = slice || objects || custom;
+                if (needsMask) {
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, t.maskFramebuffer);
+                    gl.clear(gl.COLOR_BUFFER_BIT);
+                }
                 if (slice) {
                     shadows.drawPoint(slice, m.shadowX, m.shadowY, m.source, m.radius, WALL_PENETRATION * this._unit, lw, lh);
                 }
@@ -965,9 +1029,7 @@ class LightingPipeline {
                     shadows.drawObjects(objects, lw, lh);
                 }
                 // ...then the light through it.
-                gl.bindFramebuffer(gl.FRAMEBUFFER, t.lightFramebuffer);
-                const custom = m.shader ? this._customLight(m.shader) : null;
-                const program = custom || this._programs.lightMasked;
+                const program = custom || (needsMask ? this._programs.lightMasked : this._programs.light);
                 gl.useProgram(program.program);
                 twgl.setUniforms(program, {u_size: [lw, lh], u_mask: t.mask.texture});
                 if (custom) {
@@ -979,7 +1041,25 @@ class LightingPipeline {
                 for (let a = 0; a < 4; a++) {
                     gl.vertexAttribPointer(a, 4, gl.FLOAT, false, FLOATS_PER_LIGHT * 4, base + (a * 16));
                 }
-                gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
+                if (m.group) {
+                    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
+                    for (const r of this._receivers.values()) {
+                        const gain = r.weights.get(m.group);
+                        if (!(gain > 0)) continue;
+                        gl.blendColor(0, 0, 0, gain / 100);
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, r.target.lightFramebuffer);
+                        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
+                    }
+                    gl.blendColor(0, 0, 0, 0);
+                    gl.blendFunc(gl.ONE, gl.ONE);
+                } else {
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, t.lightFramebuffer);
+                    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
+                    for (const r of t.receivers) {
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, r.lightFramebuffer);
+                        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
+                    }
+                }
                 gl.bindVertexArray(null);
                 gl.bindBuffer(gl.ARRAY_BUFFER, null);
             });
@@ -1089,9 +1169,18 @@ class LightingPipeline {
         };
     }
 
+    _selectLights (u, params) {
+        const receiver = params && params.groups && this._receivers.get(params.groups);
+        const t = receiver ? receiver.target : this._targets;
+        u.u_litLight = t.light.texture;
+        u.u_litShadowed = t.shadowed.texture;
+        u.u_litDir = t.direction.texture;
+    }
+
     uniformsFor (drawable) {
         const u = this._spriteUniforms;
         const own = drawable && drawable._lighting;
+        this._selectLights(u, own);
         const special = drawable && this._special(drawable);
         if (!own && !special) {
             u.u_litParams = this._defaultParams;
@@ -1133,6 +1222,7 @@ class LightingPipeline {
      */
     batchUniforms (drawable) {
         const u = this._spriteUniforms;
+        this._selectLights(u, null);
         u.u_litParams = this._defaultParams;
         u.u_litLocal = 1;
         u.u_litShadow = 1;

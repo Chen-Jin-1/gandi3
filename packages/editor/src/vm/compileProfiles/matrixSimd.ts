@@ -13,11 +13,45 @@ interface Kernel {
 
 let kernel: Kernel | undefined;
 let loading: Promise<void> | undefined;
+let compiled: WebAssembly.Module | undefined;
+interface Lane {
+    worker: Worker;
+    ready: boolean;
+    shared?: SharedArrayBuffer;
+    rows: number;
+}
+const lanes: Lane[] = [];
+
+const disableHelpers = () => {
+    for (const lane of lanes) lane.worker.terminate();
+    lanes.length = 0;
+    compiled = undefined;
+};
+
+// 独立运行器会提供 document 兼容层。只在可阻塞的 Worker 开启并行。
+const startHelpers = (work: number) => {
+    if (!compiled || typeof globalThis.Window !== 'undefined' || !globalThis.crossOriginIsolated ||
+        typeof SharedArrayBuffer === 'undefined' || typeof Worker === 'undefined' || navigator.hardwareConcurrency < 2) return;
+    const count = Math.min(work >= 384 ** 3 ? 3 : 1, navigator.hardwareConcurrency - 1);
+    try {
+        while (lanes.length < count) {
+            const worker = new Worker(new URL('./matrixRows.worker.ts', import.meta.url), {type: 'module'});
+            const lane: Lane = {worker, ready: false, rows: 0};
+            lanes.push(lane);
+            worker.onmessage = () => { lane.ready = true; };
+            worker.onerror = disableHelpers;
+            worker.postMessage(compiled);
+        }
+    } catch {
+        disableHelpers();
+    }
+};
 
 const load = async () => {
     try {
         const bytes = Uint8Array.from(atob(binary), c => c.charCodeAt(0));
-        const {instance} = await WebAssembly.instantiate(bytes);
+        const {instance, module} = await WebAssembly.instantiate(bytes);
+        compiled = module;
         kernel = instance.exports as unknown as Kernel;
     } catch {
         // 宿主可能禁止编译 Wasm，或只支持不带 SIMD 的指令集。
@@ -61,8 +95,51 @@ export const multiplySimd = (left: number[][], right: number[][]): number[][] | 
         data.set(row, offset);
         offset += stride;
     }
+    const work = rows * inner * width;
+    let parallel = false;
+    if (rows >= 64 && work >= 256 ** 3) {
+        startHelpers(work);
+        const count = Math.min(work >= 384 ** 3 ? 3 : 1, lanes.length);
+        if (count && lanes.every(lane => lane.ready)) {
+            try {
+                const split = Math.floor(rows / (count + 1));
+                let start = split;
+                for (let i = 0; i < count; i++) {
+                    const lane = lanes[i];
+                    const batch = lane.rows = i === count - 1 ? rows - start : split;
+                    const size = 8 + 8 * ((batch + stride) * inner + batch * stride);
+                    if (!lane.shared || lane.shared.byteLength < size) lane.shared = new SharedArrayBuffer(size);
+                    Atomics.store(new Int32Array(lane.shared, 0, 1), 0, 0);
+                    const input = new Float64Array(lane.shared, 8);
+                    input.set(data.subarray(start * inner, (start + batch) * inner));
+                    input.set(data.subarray(rows * inner, offset), batch * inner);
+                    lane.worker.postMessage({buffer: lane.shared, rows: batch, inner, stride, gpu: i === 0});
+                    start += batch;
+                }
+                data.copyWithin(split * inner, rows * inner, offset);
+                mul(split, inner, stride);
+                const first = (split + stride) * inner;
+                data.copyWithin(offset, first, first + split * stride);
+                const deadline = performance.now() + 16;
+                let out = offset + split * stride;
+                for (let i = 0; i < count; i++) {
+                    const lane = lanes[i];
+                    const status = new Int32Array(lane.shared!, 0, 1);
+                    Atomics.wait(status, 0, 0, Math.max(0, deadline - performance.now()));
+                    if (Atomics.load(status, 0) !== 1) throw new Error('matrix worker unavailable');
+                    data.set(new Float64Array(lane.shared!, 8, lane.rows * stride), out);
+                    out += lane.rows * stride;
+                }
+                parallel = true;
+            } catch {
+                // 部分结果尚未写回作品，抛弃共享区后可安全重算。
+                disableHelpers();
+                return multiplySimd(left, right);
+            }
+        }
+    }
     try {
-        mul(rows, inner, stride);
+        if (!parallel) mul(rows, inner, stride);
     } catch {
         kernel = undefined;
         return;

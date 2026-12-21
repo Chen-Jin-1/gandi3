@@ -81,7 +81,9 @@ class NumberSlot {
      * @param {?import('../engine/runtime')} runtime The runtime, to invalidate compiled scripts.
      */
     constructor (value, runtime) {
-        this.v = value;
+        this.scalar = value;
+        this.column = null;
+        this.row = 0;
         this.runtime = runtime;
         /*
          * 进槽之前存着的那串字（`'12'`），和它换算成的数。槽里还是这个数（没被写过，或者写回了
@@ -90,6 +92,15 @@ class NumberSlot {
          */
         this.text = null;
         this.textNum = NaN;
+    }
+
+    get v () {
+        return this.column ? this.column[this.row] : this.scalar;
+    }
+
+    set v (value) {
+        if (this.column) this.column[this.row] = value;
+        else this.scalar = value;
     }
 }
 
@@ -425,6 +436,23 @@ const update = runtime => {
         extensionOpcodes.set(opcode, false);
         return false;
     };
+    // 复用未修改角色的语句索引。只缓存结构，变量值、作用域和类型约束按当前状态求解。
+    const extensionKey = JSON.stringify(Array.from(extensionIds));
+    const index = blocks => {
+        const cache = blocks._cache;
+        const old = cache && cache.numericIndex;
+        if (old && old.extensionKey === extensionKey && old.all === blocks._blocks) return old;
+        const result = {extensionKey, all: blocks._blocks, writes: [], prototypes: [], extensions: []};
+        for (const id in blocks._blocks) {
+            const block = blocks._blocks[id];
+            const op = block.opcode;
+            if (op === 'data_setvariableto' || op === 'procedures_call' || op === 'procedures_call_with_return') result.writes.push(block);
+            if (op === 'procedures_prototype') result.prototypes.push(block);
+            if (extensionIds.size && isExtensionOpcode(op)) result.extensions.push(block);
+        }
+        if (cache) cache.numericIndex = result;
+        return result;
+    };
     const namedByExtensions = new Set();
     const addFieldValues = block => {
         for (const name in block.fields) {
@@ -435,9 +463,7 @@ const update = runtime => {
     if (extensionIds.size) {
         for (const [, blocks] of containers) {
             const all = blocks._blocks;
-            for (const blockId in all) {
-                const block = all[blockId];
-                if (!isExtensionOpcode(block.opcode)) continue;
+            for (const block of index(blocks).extensions) {
                 addFieldValues(block);
                 for (const name in block.inputs) {
                     const input = block.inputs[name];
@@ -483,10 +509,8 @@ const update = runtime => {
     // Every parameter of every prototype starts as a candidate; call sites remove them.
     const procedureParamNames = new Map(); // proccode -> argument names of the prototype
     for (const [, blocks] of containers) {
-        const all = blocks._blocks;
-        for (const blockId in all) {
-            const block = all[blockId];
-            if (block.opcode !== 'procedures_prototype' || !block.mutation) continue;
+        for (const block of index(blocks).prototypes) {
+            if (!block.mutation) continue;
             const names = parseJSONArray(block.mutation.argumentnames);
             procedureParamNames.set(block.mutation.proccode, names);
             for (let i = 0; i < names.length; i++) candidates.add(paramKey(block.mutation.proccode, i));
@@ -576,8 +600,7 @@ const update = runtime => {
 
     for (const [target, blocks] of containers) {
         const all = blocks._blocks;
-        for (const blockId in all) {
-            const block = all[blockId];
+        for (const block of index(blocks).writes) {
             if (block.opcode === 'data_setvariableto') {
                 const id = resolveVariableId(target, stage, block.fields.VARIABLE);
                 if (!id) continue;
@@ -596,15 +619,26 @@ const update = runtime => {
         }
     }
 
-    // Fixpoint over the dependencies.
-    let changed = true;
-    while (changed) {
-        changed = false;
-        for (const [key, dep] of conditional) {
-            if (candidates.has(key) && !candidates.has(dep)) {
-                candidates.delete(key);
-                changed = true;
+    // 从不满足约束的变量出发，沿反向依赖传播。长赋值链不必反复扫描整张图。
+    const dependents = new Map();
+    const rejectedKeys = [];
+    for (const [key, dep] of conditional) {
+        if (!candidates.has(dep)) {
+            if (candidates.delete(key)) rejectedKeys.push(key);
+        } else {
+            let list = dependents.get(dep);
+            if (!list) {
+                list = [];
+                dependents.set(dep, list);
             }
+            list.push(key);
+        }
+    }
+    for (const key of rejectedKeys) {
+        const list = dependents.get(key);
+        if (!list) continue;
+        for (const dependent of list) {
+            if (candidates.delete(dependent)) rejectedKeys.push(dependent);
         }
     }
 
@@ -664,6 +698,22 @@ module.exports = {
     demote,
     demoteAll,
     isSlotted,
+    packRows: (threads, start, end, columns) => {
+        // Each page owns only numbers. Deleted clones cannot keep other targets alive.
+        const page = Array.from({length: columns}, () => new Float64Array(end - start));
+        for (let i = start; i < end; i++) {
+            const thread = threads[i];
+            const slots = (thread.loopBody || thread.generator).slots;
+            for (let j = 0; j < columns; j++) {
+                const slot = slots[j];
+                if (!(slot instanceof NumberSlot) || slot.column) continue;
+                page[j][i - start] = slot.v;
+                slot.column = page[j];
+                slot.row = i - start;
+            }
+        }
+    },
+    isNumberSlot: slot => slot instanceof NumberSlot,
     slotOf,
     NUMERIC_OPCODES
 };

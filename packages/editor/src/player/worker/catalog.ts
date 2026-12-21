@@ -18,7 +18,7 @@ interface Script {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Entry = {info: {extensionId: string}; Extension: () => Promise<any>};
 
-const verifiedBytes = async (url: URL, digest: string): Promise<ArrayBuffer> => {
+export const verifiedBytes = async (url: URL, digest: string): Promise<ArrayBuffer> => {
     if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid extension digest');
     const response = await fetch(url, {redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer'});
     if (!response.ok) throw new Error('Unavailable extension resource: ' + url.pathname);

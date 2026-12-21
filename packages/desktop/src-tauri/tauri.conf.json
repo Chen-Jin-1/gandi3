@@ -23,7 +23,7 @@
         "resizable": true,
         "decorations": false,
         "shadow": true,
-        "dragDropEnabled": false,
+        "dragDropEnabled": true,
         "devtools": false,
         "useHttpsScheme": true
       }

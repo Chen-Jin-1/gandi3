@@ -295,6 +295,8 @@ export type OutlineStyle = 'stroke' | 'taper' | 'leaf';
  */
 export interface RasterNode extends NodeBase {
     kind: 'raster';
+    /** A generated control preview has no editable pixel source. */
+    previewOnly?: boolean;
     /** The pixels. Owned by the node; edits replace it. */
     image: ImageBitmap | HTMLCanvasElement | HTMLImageElement;
     width: number;
@@ -357,7 +359,27 @@ export interface TextNode extends NodeBase {
 
 export type SceneNode = PathNode | RasterNode | GroupNode | TextNode;
 
+export interface DataBinding {
+    source?: 'item' | 'variable' | 'list' | 'literal' | 'param';
+    name?: string;
+    path?: string;
+    props?: Record<string, string>;
+    template?: string;
+    key?: string;
+    by?: string;
+    cases?: [string, string][];
+    select?: string;
+    duration?: number;
+    stagger?: number;
+    easing?: string;
+    entrance?: string;
+}
+
 export interface Doc {
+    /** Per-costume layer bindings. Kept in the same undo history as the geometry. */
+    costumeUI?: {manual: boolean; layers: Record<string, Record<string, string | boolean | number | DataBinding | undefined>>};
+    /** UI documents use the dimensions of their screen, window or component for snapping. */
+    frame?: Rect & {layerId?: NodeId};
     /** Top level, back to front: children[0] is drawn first. */
     children: SceneNode[];
     /**

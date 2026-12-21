@@ -14,9 +14,10 @@ type Any = any;
  * 文档格式版本。
  *  1 —— 一块积木整条存。
  *  2 —— 一块积木拆成本身、挂在哪、坐标、字段几条（见 model/blockDoc）。格式 1 的文档照样能读。
+ *  3 —— 每块积木的字段用嵌套 Y.Map，按字段名合并。只在新建文档时启用。
  * 比这个大的文档是更新的编辑器写的，不能读（按旧格式理解会把积木读错），进房间时拦住，让人刷新。
  */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 /** 每个角色下面的子表。 */
 export const TARGET_TABLES = ['blocks', 'comments', 'frames', 'variables', 'costumes', 'sounds'] as const;

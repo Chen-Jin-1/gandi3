@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && node scripts/check-icon-budget.mjs && node scripts/i18n-check.mjs --summary --strict && node --max-old-space-size=8192 ./node_modules/vite/bin/vite.js build",
     "build:embed": "tsc --noEmit && node --max-old-space-size=8192 ./node_modules/vite/bin/vite.js build --mode embed && tsc -p tsconfig.embed-types.json",
     "preview": "vite preview",
+    "changelog": "node scripts/changelog.mjs",
     "typecheck": "tsc --noEmit",
     "test:plugins": "node src/plugins/__tests__/run.mjs",
     "icons:build": "node scripts/build-file-icons.mjs",

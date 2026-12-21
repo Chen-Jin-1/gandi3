@@ -2,6 +2,8 @@ import React, {createContext, useContext, useEffect, useLayoutEffect, useRef, us
 import './app-bar.css';
 import {t as i18nT} from '@/i18n';
 import {clientBridge} from '@/client/mode';
+import {LuPin, LuPinOff} from 'react-icons/lu';
+import {toast} from './toast';
 
 /**
  * 顶栏的外壳：三栏网格，外加「放不下时一级一级收」。
@@ -105,21 +107,48 @@ const solve = (bar: HTMLElement, current: number): Fit => {
     return pick ?? plain ?? levels[levels.length - 1];
 };
 
-/**
- * 为始终置顶的桌面窗口控制条（最小化 / 最大化 / 关闭，由宿主挂在 body 最高层）在顶栏最右侧留出等宽占位，
- * 既让 solve() 准确计入宽度不压按钮，又保证弹窗/加载遮罩永远盖不住控制按钮。
- */
-const WindowControlsSpacer: React.FC = () => (
-    <div className="win-controls-spacer" aria-hidden="true" />
-);
+/** 置顶只属于当前窗口。切回内置标题栏后仍保留取消置顶的入口。 */
+export const useWindowPin = (separate: boolean): React.ReactElement | null => {
+    const controls = clientBridge()?.windowControls;
+    const [pinned, setPinned] = useState<boolean | null>(null);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+        if (!controls?.isAlwaysOnTop) return;
+        let alive = true;
+        void controls.isAlwaysOnTop().then(on => {
+            if (alive) setPinned(on);
+        }).catch(() => { if (alive) setPinned(false); });
+        return () => { alive = false; };
+    }, [controls]);
+    const setAlwaysOnTop = controls?.setAlwaysOnTop;
+    if (!setAlwaysOnTop || pinned === null || (!separate && !pinned)) return null;
+    const toggle = async (): Promise<void> => {
+        setBusy(true);
+        try {
+            await setAlwaysOnTop(!pinned);
+            setPinned(!pinned);
+        } catch {
+            toast.error(i18nT('无法更改窗口置顶状态'));
+        } finally {
+            setBusy(false);
+        }
+    };
+    const label = pinned ? i18nT('取消置顶') : i18nT('始终置顶');
+    return (
+        <button type="button" className="app-icon-btn window-pin" title={label} aria-label={label}
+            aria-pressed={pinned} disabled={busy} onClick={toggle}>
+            {pinned ? <LuPinOff /> : <LuPin />}
+        </button>
+    );
+};
 
 /** 顶栏本体。换掉原来的 `<div className="app-bar">`。 */
-export const AppBar: React.FC<{children: React.ReactNode}> = ({children}) => {
+export const AppBar: React.FC<{children: React.ReactNode; separateTitleBar: boolean}> = ({children, separateTitleBar}) => {
     const ref = useRef<HTMLDivElement>(null);
     const [fit, setFit] = useState<Fit>({flags: '', overflow: 0});
     const fitRef = useRef(fit);
     fitRef.current = fit;
-    const hasWindowControls = Boolean(clientBridge()?.windowControls);
+    const hasWindowControls = !separateTitleBar && Boolean(clientBridge()?.windowControls);
 
     useLayoutEffect(() => {
         const bar = ref.current;
@@ -269,7 +298,6 @@ export const BarRight: React.FC<{children: React.ReactNode}> = ({children}) => {
                     setOpen(false);
                 }}
             >{children}</div>
-            {clientBridge()?.windowControls ? <WindowControlsSpacer /> : null}
         </div>
     );
 };

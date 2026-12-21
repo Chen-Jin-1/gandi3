@@ -7,6 +7,7 @@
  * 第一行必须是 workerShims：它要在 scratch-vm / scratch-render 求值之前补上 document / window。
  */
 import './workerShims';
+import {publisher} from './snapshots';
 import {bootRuntime, type Host, type HostMessage} from './host';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -15,6 +16,7 @@ const scope = globalThis as Any;
 
 const post = (msg: HostMessage | Record<string, unknown>): void => scope.postMessage(msg);
 let host: Host | null = null;
+let stream: ReturnType<typeof publisher> | undefined;
 
 scope.onmessage = async (e: MessageEvent) => {
     const msg = e.data;
@@ -23,10 +25,16 @@ scope.onmessage = async (e: MessageEvent) => {
         // 渲染器 resize 读 window.devicePixelRatio，Worker 里没有，用主线程报过来的真值
         scope.devicePixelRatio = msg.dpr || 1;
         try {
-            host = await bootRuntime({canvas: msg.canvas, bytes: msg.bytes, emit: post});
+            host = await bootRuntime({
+                canvas: msg.canvas, bytes: msg.bytes, emit: post, afterStep: () => stream?.publish()
+            });
         } catch (err) {
             post({type: 'error', message: String((err as Error)?.stack || err)});
         }
+        break;
+    case 'watch':
+        stream?.close();
+        stream = msg.request ? publisher(msg.request, id => host?.vm.runtime.getTargetById(id)) : undefined;
         break;
     case 'greenFlag':
         host?.greenFlag();

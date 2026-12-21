@@ -306,7 +306,7 @@ export const SetupView: React.FC<Props> = ({spriteId, target, store, tileset, se
     const regionFrom = useRef<[number, number] | null>(null);
     const [hover, setHover] = useState(0);
     /** 地形工具「点连接」这一笔：刷的是哪种（加上还是去掉），改到哪儿了，开始前是什么样（撤销用）。 */
-    const linkStroke = useRef<{on: boolean; tiles: Record<string, number>; before: Record<string, unknown>; touched: Set<string>} | null>(null);
+    const linkStroke = useRef<{on: boolean; transition: boolean; tiles: Record<string, number>; before: Record<string, unknown>; touched: Set<string>} | null>(null);
     /** 这一笔是在刷上还是在擦掉：看按下的那一块原来是不是已经是这个样子。 */
     const stroke = useRef<{
         setting: boolean;
@@ -393,6 +393,7 @@ export const SetupView: React.FC<Props> = ({spriteId, target, store, tileset, se
         const tiles = now.tiles;
         const has = index in tiles;
         if (zone === 'center') {
+            if (now.transition) return;
             if (now.on && !has) {
                 tiles[index] = freshMask(terrain.mode);
             } else if (!now.on && has) {
@@ -405,7 +406,8 @@ export const SetupView: React.FC<Props> = ({spriteId, target, store, tileset, se
                 return;
             }
             const mask = has ? tiles[index] : freshMask(terrain.mode);
-            const next = now.on ? mask | zone : mask & ~zone;
+            const bits = zone | (zone << 8);
+            const next = (mask & ~bits) | (now.on ? (now.transition ? bits : zone) : 0);
             if (has && next === mask) {
                 return;
             }
@@ -561,8 +563,11 @@ export const SetupView: React.FC<Props> = ({spriteId, target, store, tileset, se
                             return;
                         }
                         const has = head in tiles;
-                        const on = zone === 'center' ? !has : !(has && (tiles[head] & zone));
-                        linkStroke.current = {on, tiles, before: {tiles: terrain.tiles ? {...terrain.tiles} : null}, touched: new Set()};
+                        const transition = e.altKey && terrain.mode !== 'corner';
+                        if (transition && zone === 'center') return;
+                        const on = zone === 'center' ? !has :
+                            !(tiles[head] & zone) || Boolean(tiles[head] & (zone << 8)) !== transition;
+                        linkStroke.current = {on, transition, tiles, before: {tiles: terrain.tiles ? {...terrain.tiles} : null}, touched: new Set()};
                         link(c, r, fx, fy);
                         return;
                     }

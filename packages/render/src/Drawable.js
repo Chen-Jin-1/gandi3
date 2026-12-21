@@ -547,6 +547,38 @@ class Drawable {
         return this._visible;
     }
 
+    // 合并同一段脚本的位移和旋转。变换、碰撞网格和凸包只需标脏一次。
+    updateMotion (i, xs, ys, dirs, scaleX, scaleY) {
+        const t = this._t;
+        const position = this._b + O_POSITION;
+        let dirty = false;
+        if (xs && (t[position] !== xs[i] || t[position + 1] !== ys[i])) {
+            t[position] = xs[i];
+            t[position + 1] = ys[i];
+            dirty = true;
+        }
+        if (dirs) {
+            const direction = this._db + D_DIRECTION;
+            if (this._d[direction] !== dirs[i]) {
+                this._d[direction] = dirs[i];
+                this._rotationTransformDirty = true;
+                dirty = true;
+            }
+            const scale = this._b + O_SCALE;
+            if (t[scale] !== scaleX[i] || t[scale + 1] !== scaleY[i]) {
+                t[scale] = scaleX[i];
+                t[scale + 1] = scaleY[i];
+                this._rotationCenterDirty = true;
+                this._skinScaleDirty = true;
+                dirty = true;
+            }
+        }
+        if (dirty) {
+            this._renderer.dirty = true;
+            this.setTransformDirty();
+        }
+    }
+
     /**
      * Update the position if it is different. Marks the transform as dirty.
      *

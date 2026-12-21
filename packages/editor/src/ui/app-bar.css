@@ -240,11 +240,79 @@
     right: 12px;
 }
 
-.win-controls-spacer {
+/* 占位也计入 AppBar 的宽度测量，独立标题栏不占工具栏的空间。 */
+.app-bar.has-window-controls .app-bar-right::after {
+    content: '';
     flex: 0 0 auto;
-    width: 132px;
-    height: 46px;
-    margin-left: 6px;
-    border-left: 1px solid var(--g-line);
+    width: var(--g-win-inset, 132px);
     pointer-events: none;
+}
+
+.desktop-titlebar {
+    position: relative;
+    z-index: 241;
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: var(--g-titlebar-height, 32px);
+    padding: 0 var(--g-win-inset, 168px) 0 4px;
+    color: var(--g-text-dim);
+    background: var(--g-panel-solid, var(--g-panel));
+    border-bottom: 1px solid var(--g-line);
+    user-select: none;
+}
+
+:root[data-stage-full] .desktop-titlebar {
+    z-index: 401;
+}
+
+.desktop-titlebar .app-title-input {
+    max-width: 42vw;
+    height: 24px;
+    padding: 0 7px;
+    font-size: 12px;
+    border-radius: calc(5px * var(--g-radius));
+    background: transparent;
+    text-overflow: ellipsis;
+}
+
+.desktop-titlebar .app-title {
+    margin-right: auto;
+}
+
+.desktop-titlebar .app-title-input:focus {
+    background: var(--g-page);
+}
+
+.desktop-titlebar .save-status {
+    position: static;
+    transform: none;
+    gap: 5px;
+    width: auto;
+    height: 24px;
+    margin-left: 10px;
+    padding: 0 7px;
+    font-size: 11px;
+    opacity: 1;
+}
+
+.desktop-titlebar .save-status svg {
+    width: 16px;
+    height: 16px;
+}
+
+.desktop-titlebar .window-pin {
+    width: 28px;
+    height: 24px;
+    margin-left: 12px;
+}
+
+.desktop-titlebar .window-pin svg {
+    width: 15px;
+    height: 15px;
+}
+
+.window-pin[aria-pressed='true'] {
+    color: var(--g-accent);
+    background: color-mix(in srgb, var(--g-accent) 14%, transparent);
 }

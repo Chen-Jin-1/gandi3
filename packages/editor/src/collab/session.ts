@@ -123,9 +123,29 @@ export const flushCollab = async (): Promise<{written: boolean; online: boolean}
     if (!sync) {
         return null;
     }
+    const active = sync;
     const scenes = await (project?.flushLocal() ?? Promise.resolve(true));
-    const targets = await sync.flushLocal();
+    if (active !== sync) return null;
+    const targets = await active.flushLocal();
+    if (active !== sync) return null;
     return {written: scenes && targets, online: provider?.status === 'synced'};
+};
+
+/** 退出或关闭前确认当前连接上已提交的更新，不能用绿色连接状态代替写入回执。 */
+export const confirmCollabWrites = async (): Promise<boolean> => {
+    const active = provider;
+    if (!active || active.fatal) return false;
+    const ready = await flushCollab();
+    return !!ready?.written && ready.online && active === provider && await active.confirmWrites() && active === provider;
+};
+
+export const closeCurrentRoom = async (room: string): Promise<void> => {
+    const active = provider;
+    if (!active?.welcome || active.room !== room || active.fatal || active.status !== 'synced') {
+        throw new Error(t('连接已断开'));
+    }
+    await api.deleteRoom(room, active.welcome.generation);
+    if (provider === active) leaveRoom();
 };
 
 const vm = (): Any => engine.vm;
@@ -232,7 +252,7 @@ const uploadOnce = async (md5ext: string): Promise<void> => {
 };
 
 /** 重试也没用的失败：请求本身不对、太大、类型不收、没有权限。 */
-const PERMANENT = new Set([400, 403, 404, 413, 415]);
+const PERMANENT = new Set([400, 403, 404, 413, 415, 507]);
 /** 一份素材最多重试多久。期间引用它的改动压着不发（见 provider 的 holdUntil），不能无限等。 */
 const UPLOAD_GIVE_UP_MS = 90_000;
 
@@ -353,9 +373,26 @@ const reportDrift = (report: DriftReport): void => {
     void api.diagnostic(room, report.kind, report).catch(e => console.warn('[collab] diagnostic not sent', e));
 };
 
+const checkpoint = async (label: string): Promise<void> => {
+    const session = provider;
+    const {saveRestorePoint} = await import('@/restore/store');
+    await saveRestorePoint('risky', label, () => {
+        if (!session || session !== provider) throw new Error('session changed');
+    });
+};
+
 const hooks = {
     busy: (): boolean => draggingBlocks() || pointerHeld(),
     onDrift: reportDrift,
+    beforeRepair: async (): Promise<void> => {
+        await checkpoint(t('协作自动修正前'));
+        toast.info(t('已将修正前的作品保存到本机版本历史。'));
+    },
+    onRepairFailure: (error: unknown): void => {
+        console.error('[collab] recovery checkpoint failed', error);
+        leaveRoom();
+        toast.error(t('无法保存修正前的作品，已退出协作并保留当前内容。请先另存本地副本。'), {life: 0});
+    },
     canEditSpriteProps: (): boolean => getCollabState().perms.includes('edit.sprites'),
     canEditSceneMembership: (): boolean => getCollabState().perms.includes('edit.scenes'),
     log: (...a: unknown[]): void => console.warn(...a),
@@ -601,7 +638,7 @@ const applyReadOnly = (perms: string[]): void => {
     const B = (window as unknown as {Blockly?: Any}).Blockly;
     if (B) {
         B.locked = !!state.room && !perms.includes('edit.blocks');
-        if (B.locked) B.hideChaff?.();
+        if (B.locked && B.getMainWorkspace?.()) B.hideChaff?.();
     }
     document.documentElement.toggleAttribute('data-collab-readonly', !!state.room && !perms.some(p => p.startsWith('edit.')));
 };
@@ -611,7 +648,10 @@ const undoBoundary = (): void => {
     undo?.stopCapturing();
 };
 
+// Superseded joins must not tear down a newer connection when their promises settle.
+let sessionEpoch = 0;
 const teardown = (): void => {
+    sessionEpoch++;
     joined = false;
     runStateNoticed = false;
     offlineWatch?.destroy();
@@ -646,20 +686,28 @@ const teardown = (): void => {
  */
 export const joinRoom = async (roomId: string): Promise<void> => {
     teardown();
+    const epoch = sessionEpoch;
+    const checkSession = (): void => {
+        if (epoch !== sessionEpoch) throw new Error(t('连接已断开'));
+    };
     set({room: roomId, status: 'joining', fatal: null, error: null, joining: 'connect', uploading: null, loadingAssets: null});
-    applyReadOnly([]);
     /*
      * 进入协作会把编辑器里的作品整份换成协作里的那一份。换之前先存一份当前作品：中途出错（文档里有这边读不了的
      * 东西、网络断了）就原样放回去，不能让人对着一个清空了一半的作品。
      */
     let before: string | null = null;
+    let replacing = false;
     try {
-        before = vm().toJSON();
-    } catch {
-        before = null;
-    }
-    try {
+        // 桌面端可能在积木区挂载前进房，初始化失败也要退出 joining 状态。
+        applyReadOnly([]);
+        try {
+            before = vm().toJSON();
+        } catch {
+            before = null;
+        }
         const info = await api.room(roomId);
+        checkSession();
+        let generation = info.room.generation;
         set({roomName: info.room.name, perms: info.perms});
         applyReadOnly(info.perms);
         installAssetStore();
@@ -668,13 +716,14 @@ export const joinRoom = async (roomId: string): Promise<void> => {
                 throw new Error('waiting-for-owner');
             }
             set({joining: 'upload'});
-            await seedRoom(roomId);
+            generation = await seedRoom(roomId, generation);
+            checkSession();
             set({joining: 'connect', uploading: null});
         }
         installHasNext();
         installShapes();
         const doc = new Y.Doc();
-        provider = new CollabProvider(roomId, doc);
+        provider = new CollabProvider(roomId, doc, generation);
         provider.onStatus(s => set({status: s}));
         watchOfflineEdits(provider);
         provider.onPerms(perms => {
@@ -686,35 +735,73 @@ export const joinRoom = async (roomId: string): Promise<void> => {
         });
         provider.onFatal(fatal => {
             set({fatal, status: 'closed'});
+            if (fatal.code === CLOSE_NEW_GENERATION && !state.joining) {
+                void checkpoint(t('协作作品被替换前')).then(() => {
+                    toast.info(t('作品已被替换，旧内容已保存到本机版本历史。'));
+                }, () => {
+                    toast.warn(t('旧内容未能自动保存，请先另存本地副本再重新进入协作。'), {life: 0});
+                });
+            }
             // 服务端拒绝本次写入后，本地也立刻停止编辑，等用户重新进入同步作品。
             applyReadOnly([]);
         });
         // 服务端说房间信息变了（有人换组、改权限组、发 / 撤邀请、改名）：面板要重新要一份
         provider.onRoster(() => rosterListeners.forEach(fn => fn()));
-        await provider.whenSynced();
+        const connection = provider;
+        const checkConnection = (): void => {
+            checkSession();
+            if (connection.fatal) {
+                switch (connection.fatal.code) {
+                case CLOSE_FULL: throw new Error(t('房间人数已满'));
+                case CLOSE_NEW_GENERATION: throw new Error(t('作品已被整体替换（导入或回退），请重新进入'));
+                case CLOSE_UNAUTHORIZED: throw new Error(t('你已被移出这个协作，或登录已失效'));
+                default: throw new Error(t('连接已断开'));
+                }
+            }
+        };
+        try {
+            await connection.whenSynced();
+        } finally {
+            checkConnection();
+        }
         // 更新的编辑器写过这个文档：按这里的格式读会把积木读错，先别进
         const format = Number(doc.getMap('meta').get('formatVersion') ?? 1);
         if (format > FORMAT_VERSION) {
-            throw new Error('newer-format');
+            throw new Error(t('协作作品需要更新版本的编辑器，请更新后再进入。'));
         }
+        let warned = false;
+        const warnRecovery = (error: unknown): void => {
+            if (warned || epoch !== sessionEpoch) return;
+            warned = true;
+            console.warn('[collab] local recovery unavailable', error);
+            toast.warn(t('本机协作记录无法保存或恢复，请先另存本地副本。'), {life: 0});
+        };
+        await connection.enableRecovery(() => window.confirm(t('本机还有上次未确认的协作修改。要合并到当前作品并同步给其他成员吗？取消后记录会保留在本机。')),
+            warnRecovery).catch(warnRecovery);
+        checkConnection();
         set({joining: 'load'});
         /*
          * 先把文档里的素材整批并发取回来（一次要签名地址，再直接从对象存储并发下），放进 storage 的内置缓存。
          * 落地时一个一个装素材就都命中缓存，不再每个都向协作服务串行要一次。拿不到的照旧走老路，见 prefetch.ts。
          */
         const prefetch = await prefetchRoomAssets(roomId, doc, {
-            onProgress: (loaded, total) => set({loadingAssets: {loaded, total}})
+            onProgress: (loaded, total) => { if (epoch === sessionEpoch) set({loadingAssets: {loaded, total}}); }
         });
         console.info(`[collab] prefetched ${prefetch.fetched}/${prefetch.total} assets in ${prefetch.ms} ms ` +
             `(cached ${prefetch.cached}, left to fallback ${prefetch.skipped + prefetch.failed})`);
         // 作品换成文档里那一份：先清空成一个只有舞台的作品，再由同步引擎整份落进去
+        checkConnection();
+        replacing = true;
         await loadFromDocument(doc);
+        checkConnection();
         // 场景先落地（角色要放进已有的场景里），再同步角色
         project = new ProjectSync(vm(), doc, projectHooks);
         await project.start();
+        checkConnection();
         sync = new SyncEngine(vm(), doc, hooks);
         sync.readOnly = !provider.perms.some(p => p.startsWith('edit.'));
         await sync.start();
+        checkConnection();
         const engineRef = sync;
         project.onSceneCreated = () => engineRef.resyncTargets();
         project.onSceneVarsApplied = () => {
@@ -753,9 +840,9 @@ export const joinRoom = async (roomId: string): Promise<void> => {
         wrapExplicitEdits();
         wrapWorkspaceUndo();
         applyReadOnly(provider.perms);
-        // 老格式的文档：标上现在的格式号，更新的编辑器据此知道这里用的是什么格式。改作品设置的权限才能写 meta
-        if (format < FORMAT_VERSION && provider.canEdit('edit.project')) {
-            doc.transact(() => doc.getMap('meta').set('formatVersion', FORMAT_VERSION), LOCAL);
+        // 旧房间维持原来的字段布局，在线的旧客户端无法识别格式 3。
+        if (format < 2 && provider.canEdit('edit.project')) {
+            doc.transact(() => doc.getMap('meta').set('formatVersion', 2), LOCAL);
         }
         // 落完了再核对一遍：文档里的每个角色这边都有了（缺了就是有东西没落下去，不能当成进来了）
         set({joining: 'check'});
@@ -770,17 +857,20 @@ export const joinRoom = async (roomId: string): Promise<void> => {
         // 最后才宣布：编辑器据此打开各自的协作会话，要读得到 collabSync()
         setCollabActive(true);
     } catch (e) {
+        if (epoch !== sessionEpoch) throw e;
         console.error('[collab] join failed', e);
         teardown();
+        const rollback = sessionEpoch;
         // 放回进入之前的作品（进入过程已经把它清掉、换了一半）
-        if (before) {
+        if (replacing && before) {
             try {
                 await vm().loadProject(before);
             } catch (err) {
                 console.error('[collab] could not restore the project after a failed join', err);
             }
         }
-        set({room: null, status: 'idle', error: (e as Error).message, joining: null, uploading: null, loadingAssets: null});
+        if (sessionEpoch !== rollback) throw e;
+        set({room: null, roomName: '', perms: [], fatal: null, status: 'idle', error: (e as Error).message, joining: null, uploading: null, loadingAssets: null});
         applyReadOnly([]);
         throw e;
     }
@@ -953,11 +1043,13 @@ export const replaceRoomWithProject = async (bytes: ArrayBuffer, load: (bytes: A
     if (!canEdit('project.import')) {
         throw new Error(t('需要「导入 / 回退整个作品」权限才能在协作中还原，请联系作品所有者'));
     }
+    const generation = provider?.welcome?.generation;
+    if (generation === undefined || provider?.fatal) throw new Error(t('连接已断开'));
     teardown();
     set({status: 'joining', joining: 'upload', fatal: null, error: null});
     try {
         await load(bytes);
-        await seedRoom(roomId);
+        await seedRoom(roomId, generation);
     } catch (error) {
         // 服务端没换成：重新进房间，作品回到房间里那一份
         await joinRoom(roomId).catch(() => undefined);
@@ -966,8 +1058,9 @@ export const replaceRoomWithProject = async (bytes: ArrayBuffer, load: (bytes: A
     await joinRoom(roomId);
 };
 
-const seedRoom = async (roomId: string): Promise<void> => {
+const seedRoom = async (roomId: string, expected: number): Promise<number> => {
     const doc = new Y.Doc();
+    const epoch = sessionEpoch;
     const seeding = new SyncEngine(vm(), doc, {uploadAsset});
     seeding.seed();
     new ProjectSync(vm(), doc).seed();
@@ -995,13 +1088,16 @@ const seedRoom = async (roomId: string): Promise<void> => {
     const worker = async (): Promise<void> => {
         for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
             await uploadWithRetry(next, true);
+            if (sessionEpoch !== epoch) throw new Error(t('连接已断开'));
             loaded++;
             set({uploading: {loaded, total}});
         }
     };
     await Promise.all(Array.from({length: Math.min(UPLOAD_PARALLEL, total)}, worker));
-    await api.putDocument(roomId, Y.encodeStateAsUpdate(doc));
-    keepLocalBytes();
+    if (sessionEpoch !== epoch) throw new Error(t('连接已断开'));
+    const {generation} = await api.putDocument(roomId, Y.encodeStateAsUpdate(doc), expected);
+    if (sessionEpoch === epoch) keepLocalBytes();
+    return generation;
 };
 
 /**
@@ -1081,8 +1177,23 @@ export const leaveRoom = (): void => {
 };
 
 export const prepareCollabOffline = async (): Promise<void> => {
-    await sync?.prepareUnloadedAssets();
-    sync?.materializeUnloadedScenes();
+    const active = sync;
+    await active?.prepareUnloadedAssets();
+    if (active !== sync) throw new Error(t('连接已断开'));
+    active?.materializeUnloadedScenes();
+};
+
+/** 离开房间、退出成员和登出都要保护尚未确认写入的本地修改。 */
+export const prepareCollabExit = async (): Promise<void> => {
+    const epoch = sessionEpoch;
+    await prepareCollabOffline();
+    if (epoch !== sessionEpoch) throw new Error(t('连接已断开'));
+    if (state.room && !await confirmCollabWrites()) {
+        if (epoch !== sessionEpoch) throw new Error(t('连接已断开'));
+        await checkpoint(t('离开协作前'));
+        toast.warn(t('未能确认云端写入，离开前的作品已保存到本机版本历史。'), {life: 0});
+    }
+    if (epoch !== sessionEpoch) throw new Error(t('连接已断开'));
 };
 
 /** 协作下的撤销：只撤自己的。 */

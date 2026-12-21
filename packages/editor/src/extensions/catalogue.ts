@@ -28,6 +28,7 @@ import gandiAnimationIcon from './library/gandiAnimation/gandiAnimation.svg';
 import gandiAnimationInset from './library/gandiAnimation/gandiAnimation-small.svg';
 import gandiInputIcon from './library/gandiInput/gandiInput.svg';
 import gandiInputInset from './library/gandiInput/gandiInput-small.svg';
+import gameUIIcon from './library/gandiUI.svg';
 import gandiLightingIcon from './library/gandiLighting/gandiLighting.svg';
 import gandiLightingInset from './library/gandiLighting/gandiLighting-small.svg';
 import gandiParticlesIcon from './library/gandiParticles/gandiParticles.svg';
@@ -321,6 +322,16 @@ export const BUILTIN: ExtensionEntry[] = [
         iconURL: gandiAnimationIcon,
         insetIconURL: gandiAnimationInset,
         docURL: 'https://gandi.kuke.ink/docs/animation.html',
+        collaborator: 'kukemc',
+        collaborators: [KUKEMC],
+        tag: 'gandi'
+    },
+    {
+        id: 'gandiUI',
+        name: tm('游戏界面'),
+        description: tm('在造型里把图层变成按钮、动态文字和容器。切换造型、克隆角色或用积木显示界面。'),
+        iconURL: gameUIIcon,
+        insetIconURL: gameUIIcon,
         collaborator: 'kukemc',
         collaborators: [KUKEMC],
         tag: 'gandi'

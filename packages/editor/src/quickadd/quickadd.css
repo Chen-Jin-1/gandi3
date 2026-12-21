@@ -210,9 +210,6 @@
 .qa-scroll {
     min-height: 0;
     overflow: auto;
-    /* 滚动到一半被切开的那块积木，边缘化开一点，看着像是故意的。 */
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
 }
 
 /* 拼好的整串积木：这一块是主角，也是拖走的把手。 */
@@ -274,7 +271,7 @@
 }
 
 .qa-pick {
-    padding: 0 10px 4px;
+    padding: 0 10px 8px;
 }
 
 .qa-pick-head {
@@ -315,8 +312,8 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 6px;
-    max-height: 244px;
+    max-height: min(210px, 28vh);
+    overscroll-behavior: contain;
     overflow: auto;
     outline: 0;
 }
@@ -332,7 +329,6 @@
 .qa-num {
     flex: none;
     width: 15px;
-    margin-right: 7px;
     font-size: 10px;
     line-height: 15px;
     text-align: center;
@@ -345,26 +341,28 @@
     opacity: 1;
 }
 
-/*
- * 一条候选就是一块积木外面套的胶囊：**贴着积木本身**，不铺满整行 ——
- * 铺满的话选中态就是一条空荡荡的蓝杠，积木缩在左边一小块，很难看。
- */
 .qa-cand {
-    display: inline-flex;
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 8px;
     align-items: center;
-    max-width: 100%;
-    padding: 4px 10px;
+    width: 100%;
+    flex: 0 0 42px;
+    padding: 0 9px;
     border: 0;
-    border-radius: 12px;
+    border-radius: 7px;
     background: transparent;
-    color: inherit;
+    color: var(--qa-ink);
     text-align: left;
     font: inherit;
+    font-size: 13px;
     cursor: pointer;
-    opacity: 0.72;
-    animation: qa-fade 200ms ease both;
-    animation-delay: calc(var(--i, 0) * 18ms);
-    transition: background 140ms, opacity 140ms, box-shadow 140ms;
+    transition: background 100ms;
+}
+
+.qa-cand svg {
+    max-width: 100%;
+    pointer-events: none;
 }
 
 .qa-cand:hover {
@@ -375,7 +373,6 @@
 .qa-cand.is-on {
     opacity: 1;
     background: color-mix(in srgb, var(--qa-a) 14%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--qa-a) 34%, transparent);
 }
 
 .qa-thumb {

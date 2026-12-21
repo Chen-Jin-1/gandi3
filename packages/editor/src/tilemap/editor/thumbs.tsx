@@ -11,30 +11,6 @@ type Any = any;
 
 const dprOf = (): number => Math.min(3, Math.max(1, window.devicePixelRatio || 1));
 
-/**
- * 一块瓦片在图上的位置和大小（图的像素）。大瓦片是它整块的范围，连着格子之间的留空
- * （图集里的大小不算留空，这里要的是原图上的那一片）。
- */
-export const tileRect = (tileset: Tileset, index: number): [number, number, number, number] => {
-    const rects: Uint16Array | undefined = tileset.atlas?.rects;
-    if (rects) {
-        const res = tileset.resolution || 1;
-        const gap = (tileset.spacing || 0) * res;
-        const w = rects[(index * 4) + 2];
-        const h = rects[(index * 4) + 3];
-        const cols = Math.max(1, Math.round(w / (tileset.tileWidth * res)));
-        const rows = Math.max(1, Math.round(h / (tileset.tileHeight * res)));
-        return [rects[index * 4], rects[(index * 4) + 1], w + ((cols - 1) * gap), h + ((rows - 1) * gap)];
-    }
-    const res = tileset.resolution || 1;
-    const tw = tileset.tileWidth * res;
-    const th = tileset.tileHeight * res;
-    const margin = (tileset.margin || 0) * res;
-    const spacing = (tileset.spacing || 0) * res;
-    const columns = Math.max(1, tileset.columns);
-    return [margin + (((index - 1) % columns) * (tw + spacing)), margin + (Math.floor((index - 1) / columns) * (th + spacing)), tw, th];
-};
-
 /** 一块瓦片画出来多大（图的像素，不算格子之间的留空）：大瓦片是几格拼起来的大小。 */
 export const tileSize = (tileset: Tileset, index: number): [number, number] => {
     const rects: Uint16Array | undefined = tileset.atlas?.rects;
@@ -43,6 +19,53 @@ export const tileSize = (tileset: Tileset, index: number): [number, number] => {
     }
     const res = tileset.resolution || 1;
     return [tileset.tileWidth * res, tileset.tileHeight * res];
+};
+
+/** 和舞台一样，合成瓦片逐格取图，跳过格子间的留空。 */
+export const drawTileImage = (
+    c: CanvasRenderingContext2D, tileset: Tileset, index: number, x: number, y: number, w: number, h: number
+): void => {
+    const image = tileset.image;
+    if (!image) return;
+    const [sw, sh] = tileSize(tileset, index);
+    if (!sw || !sh) return;
+    const res = tileset.resolution || 1;
+    const tw = tileset.tileWidth * res;
+    const th = tileset.tileHeight * res;
+    const gap = (tileset.spacing || 0) * res;
+    const rects = tileset.atlas?.rects;
+    const margin = (tileset.margin || 0) * res;
+    const columns = Math.max(1, tileset.columns);
+    const sx = rects ? rects[index * 4] : margin + (((index - 1) % columns) * (tw + gap));
+    const sy = rects ? rects[(index * 4) + 1] : margin + (Math.floor((index - 1) / columns) * (th + gap));
+    drawSheetRegion(c, image, sx, sy, tw, th, gap, Math.max(1, Math.round(sw / tw)), Math.max(1, Math.round(sh / th)),
+        x, y, w, h);
+};
+
+// 在原始像素上先拼好再整体缩放。直接画到目标时，半像素边界会让两边都半透明。
+let buffer: HTMLCanvasElement | undefined;
+export const drawSheetRegion = (
+    c: CanvasRenderingContext2D, image: CanvasImageSource, sx: number, sy: number, tw: number, th: number,
+    gap: number, cols: number, rows: number, x: number, y: number, w: number, h: number
+): void => {
+    const sw = cols * tw;
+    const sh = rows * th;
+    if (!gap || (cols === 1 && rows === 1)) {
+        c.drawImage(image, sx, sy, sw, sh, x, y, w, h);
+        return;
+    }
+    buffer ??= document.createElement('canvas');
+    if (buffer.width !== sw) buffer.width = sw;
+    if (buffer.height !== sh) buffer.height = sh;
+    const ctx = buffer.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, sw, sh);
+    for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+            ctx.drawImage(image, sx + (col * (tw + gap)), sy + (row * (th + gap)), tw, th, col * tw, row * th, tw, th);
+        }
+    }
+    c.drawImage(buffer, x, y, w, h);
 };
 
 /** 把画布定成 size 见方（按屏幕像素密度），返回已经缩放好的上下文。 */
@@ -89,7 +112,9 @@ export const TileThumb: React.FC<{
         if (!c || !tileset || !image || !(index >= 1 && index <= tileset.count)) {
             return;
         }
-        drawFit(c, image, ...tileRect(tileset, index), size);
+        const [w, h] = tileSize(tileset, index);
+        const k = size / Math.max(w, h, 1);
+        drawTileImage(c, tileset, index, (size - (w * k)) / 2, (size - (h * k)) / 2, w * k, h * k);
     }, [tileset, image, index, size, revision, tileset?.count, tileset?.atlas]);
     return <canvas ref={ref} className={className} style={{width: size, height: size}} />;
 };
@@ -152,12 +177,11 @@ export const PatternThumb: React.FC<{
             if (!index || index > tileset.count) {
                 return;
             }
-            const [sx, sy, sw, sh] = tileRect(tileset, index);
             const [dw, dh] = tileSize(tileset, index);
             const origin = tileset.tiles[index]?.origin;
             const x = ((i % pattern.width) * tileset.tileWidth) + (origin ? origin[0] : 0);
             const y = (Math.floor(i / pattern.width) * tileset.tileHeight) + (origin ? origin[1] : 0);
-            parts.push([sx, sy, sw, sh, x, y, dw / res, dh / res]);
+            parts.push([index, x, y, dw / res, dh / res]);
             x0 = Math.min(x0, x);
             y0 = Math.min(y0, y);
             x1 = Math.max(x1, x + (dw / res));
@@ -169,9 +193,9 @@ export const PatternThumb: React.FC<{
         const k = Math.min(size / (x1 - x0), size / (y1 - y0));
         const ox = (size - ((x1 - x0) * k)) / 2;
         const oy = (size - ((y1 - y0) * k)) / 2;
-        for (const [sx, sy, sw, sh, x, y, w, h] of parts) {
+        for (const [index, x, y, w, h] of parts) {
             // 多画半个像素：缩小以后相邻两块之间不留缝
-            c.drawImage(image, sx, sy, sw, sh, ox + ((x - x0) * k), oy + ((y - y0) * k), (w * k) + 0.5, (h * k) + 0.5);
+            drawTileImage(c, tileset, index, ox + ((x - x0) * k), oy + ((y - y0) * k), (w * k) + 0.5, (h * k) + 0.5);
         }
     }, [pattern, pattern.tiles, pattern.width, tileset, image, size, revision, tileset?.count, tileset?.atlas]);
     return <canvas ref={ref} className={className} style={{width: size, height: size}} />;
@@ -215,13 +239,12 @@ export const MapThumb: React.FC<{
                 if (!tileset || !tileset.image || !index || index > tileset.count) {
                     return;
                 }
-                const [sx, sy, sw, sh] = tileRect(tileset, index);
                 const [dw, dh] = tileSize(tileset, index);
                 const res = tileset.resolution || 1;
                 const origin = tileset.tiles[index]?.origin;
                 const mx = iso ? ((col - r) * map.tileWidth / 2) + (map.rows * map.tileWidth / 2) - (map.tileWidth / 2) : col * map.tileWidth;
                 const my = iso ? (col + r) * map.tileHeight / 2 : r * map.tileHeight;
-                c.drawImage(tileset.image, sx, sy, sw, sh,
+                drawTileImage(c, tileset, index,
                     ox + ((mx + (origin ? origin[0] : 0)) * k), oy + ((my + (origin ? origin[1] : 0)) * k),
                     (dw / res * k) + 0.5, (dh / res * k) + 0.5);
             });

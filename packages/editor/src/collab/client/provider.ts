@@ -14,6 +14,7 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import {api, collabBase} from './api';
+import {PendingWrites} from './pendingWrites';
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
@@ -22,6 +23,7 @@ const MSG_WELCOME = 101;
 const MSG_PERMS = 102;
 /** 房间的成员、组、邀请、名字变了（服务端推），面板重新要一份房间信息 */
 const MSG_ROSTER = 103;
+const MSG_COMMITTED = 104;
 
 export const CLOSE_UNAUTHORIZED = 4401;
 export const CLOSE_FORBIDDEN_WRITE = 4403;
@@ -35,6 +37,7 @@ export interface Welcome {
     perms: string[];
     generation: number;
     initialized: boolean;
+    commitBarrier?: boolean;
     room: string;
 }
 
@@ -49,7 +52,8 @@ export class CollabProvider {
     welcome: Welcome | null = null;
     perms: string[] = [];
     fatal: {code: number; reason: string} | null = null;
-    /** 本地改动还没被服务端确认（以最后一次连上之后是否收到过对方的 step2 为准）。 */
+    /** 只有当前连接的欢迎消息通过代号检查后才允许收发文档。 */
+    private welcomed = false;
     private ws: WebSocket | null = null;
     private retry = 0;
     private retryTimer = 0;
@@ -58,8 +62,14 @@ export class CollabProvider {
     private permListeners = new Set<Listener<string[]>>();
     private rosterListeners = new Set<() => void>();
     private fatalListeners = new Set<Listener<{code: number; reason: string}>>();
-    private syncedOnce: Promise<void>;
-    private resolveSynced!: () => void;
+    private syncedOnce: Promise<Error | null>;
+    private settleJoin!: (error: Error | null) => void;
+    private joinTimer = 0;
+    private journal?: PendingWrites;
+    private receiptTimer = 0;
+    private barrierSeq = 0;
+    private localRevision = 0;
+    private barriers = new Map<string, (ok: boolean) => void>();
     /*
      * 先有字节、再有记录：本地写进文档的造型、声音、代码文件，字节传上服务器之前，引用它们的那次改动
      * （以及之后的本地改动，次序不能乱）先压在这里。别人收到记录时，字节一定已经在服务器上了。
@@ -69,20 +79,22 @@ export class CollabProvider {
     private held: Uint8Array[] = [];
     private heldIncoming: Uint8Array[] = [];
 
-    constructor (readonly room: string, doc: Y.Doc) {
+    constructor (readonly room: string, doc: Y.Doc, private generation?: number) {
         this.doc = doc;
         this.awareness = new awarenessProtocol.Awareness(doc);
         this.syncedOnce = new Promise(resolve => {
-            this.resolveSynced = resolve;
+            this.settleJoin = resolve;
         });
+        this.joinTimer = window.setTimeout(() => this.fail(4408, 'join-timeout'), 30_000);
         doc.on('update', this.onDocUpdate);
         this.awareness.on('update', this.onAwarenessUpdate);
         window.addEventListener('beforeunload', this.onUnload);
         void this.connect();
     }
 
-    whenSynced (): Promise<void> {
-        return this.syncedOnce;
+    async whenSynced (): Promise<void> {
+        const error = await this.syncedOnce;
+        if (error) throw error;
     }
 
     /** 这次（以及之后的）本地改动等 p 落定再发出去。p 失败也照样放行，失败由调用方提示。 */
@@ -106,7 +118,7 @@ export class CollabProvider {
     }
 
     private release (): void {
-        if (this.destroyed) {
+        if (this.destroyed || this.fatal) {
             return;
         }
         if (this.held.length) {
@@ -144,6 +156,63 @@ export class CollabProvider {
         return () => this.fatalListeners.delete(fn);
     }
 
+    /** 首次握手后、把文档装进 VM 前恢复。旧服务器无法确认提交，不启用自动回放。 */
+    async enableRecovery (approve: () => boolean, warn: (error: unknown) => void): Promise<void> {
+        const welcome = this.welcome;
+        if (!welcome?.commitBarrier || !welcome.uid || this.journal) return;
+        const scope = JSON.stringify([collabBase(), welcome.uid, this.room, welcome.generation]);
+        const journal = await PendingWrites.open(scope, this.doc.guid, warn);
+        if (this.destroyed || this.fatal) {
+            journal.close();
+            return;
+        }
+        this.journal = journal;
+        await journal.recover(this.doc, () => !this.destroyed && !this.fatal &&
+            this.welcome === welcome && this.status === 'synced', approve, update => {
+            Y.applyUpdate(this.doc, update, this);
+            this.sendUpdate(update, true);
+        });
+        this.scheduleReceipt();
+    }
+
+    private scheduleReceipt (): void {
+        if (!this.journal?.dirty || this.receiptTimer || this.destroyed || this.fatal ||
+            !this.welcome?.commitBarrier || this.status !== 'synced') return;
+        this.receiptTimer = window.setTimeout(() => {
+            void this.confirmWrites().finally(() => {
+                this.receiptTimer = 0;
+                this.scheduleReceipt();
+            });
+        }, 1500);
+    }
+
+    /** 只确认这个连接在标记之前提交的写入。断线、等待素材或旧服务端均不能当作已保存。 */
+    confirmWrites (timeoutMs = 8000): Promise<boolean> {
+        if (!this.welcomed || !this.welcome?.commitBarrier || this.status !== 'synced' || this.holding() ||
+            this.ws?.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+        const revision = this.localRevision;
+        const commit = this.journal?.dirty ? this.journal.receipt() : null;
+        const token = String(++this.barrierSeq);
+        const e = encoding.createEncoder();
+        encoding.writeVarUint(e, MSG_COMMITTED);
+        encoding.writeVarString(e, token);
+        return new Promise(resolve => {
+            const finish = (ok: boolean): void => {
+                window.clearTimeout(timer);
+                this.barriers.delete(token);
+                if (ok) commit?.();
+                resolve(ok && revision === this.localRevision && !this.holding());
+            };
+            const timer = window.setTimeout(() => finish(false), timeoutMs);
+            this.barriers.set(token, finish);
+            this.send(encoding.toUint8Array(e));
+        });
+    }
+
+    private cancelBarriers (): void {
+        for (const finish of this.barriers.values()) finish(false);
+    }
+
     private setStatus (s: Status): void {
         if (this.status === s) {
             return;
@@ -153,7 +222,7 @@ export class CollabProvider {
     }
 
     private async connect (): Promise<void> {
-        if (this.destroyed) {
+        if (this.destroyed || this.fatal) {
             return;
         }
         this.setStatus('connecting');
@@ -169,25 +238,33 @@ export class CollabProvider {
             this.scheduleReconnect();
             return;
         }
-        if (this.destroyed) {
+        if (this.destroyed || this.fatal) {
             return;
         }
-        const ws = new WebSocket(`${collabBase().replace(/^http/, 'ws')}/ws/${this.room}`);
+        const query = this.generation === undefined ? '' : `?generation=${this.generation}`;
+        const ws = new WebSocket(`${collabBase().replace(/^http/, 'ws')}/ws/${this.room}${query}`);
         ws.binaryType = 'arraybuffer';
         this.ws = ws;
         ws.onopen = () => {
+            if (this.ws !== ws) return;
             const e = encoding.createEncoder();
             encoding.writeVarUint(e, MSG_AUTH);
             encoding.writeVarString(e, ticket);
             ws.send(encoding.toUint8Array(e));
             this.setStatus('syncing');
         };
-        ws.onmessage = ev => this.onMessage(new Uint8Array(ev.data as ArrayBuffer));
+        ws.onmessage = ev => {
+            if (this.ws !== ws) return;
+            this.onMessage(new Uint8Array(ev.data as ArrayBuffer));
+        };
         ws.onclose = ev => {
             if (this.ws !== ws) {
                 return;
             }
             this.ws = null;
+            this.welcomed = false;
+            this.heldIncoming = [];
+            this.cancelBarriers();
             // 别人看到我离开
             awarenessProtocol.removeAwarenessStates(
                 this.awareness,
@@ -203,13 +280,22 @@ export class CollabProvider {
     }
 
     private fail (code: number, reason: string): void {
+        if (this.destroyed || this.fatal) return;
+        window.clearTimeout(this.joinTimer);
+        window.clearTimeout(this.retryTimer);
+        this.cancelBarriers();
+        this.settleJoin(new Error(reason));
+        this.welcomed = false;
+        const ws = this.ws;
+        this.ws = null;
+        ws?.close();
         this.fatal = {code, reason};
         this.setStatus('closed');
         this.fatalListeners.forEach(fn => fn({code, reason}));
     }
 
     private scheduleReconnect (): void {
-        if (this.destroyed) {
+        if (this.destroyed || this.fatal) {
             return;
         }
         this.setStatus('offline');
@@ -220,7 +306,7 @@ export class CollabProvider {
     }
 
     private send (buf: Uint8Array): void {
-        if (this.ws?.readyState === WebSocket.OPEN) {
+        if (this.welcomed && this.ws?.readyState === WebSocket.OPEN) {
             this.ws.send(buf);
         }
     }
@@ -228,6 +314,10 @@ export class CollabProvider {
     private onMessage (buf: Uint8Array): void {
         const d = decoding.createDecoder(buf);
         const type = decoding.readVarUint(d);
+        if (!this.welcomed && type !== MSG_WELCOME) {
+            this.fail(CLOSE_NEW_GENERATION, 'missing welcome');
+            return;
+        }
         switch (type) {
         case MSG_SYNC: {
             if (this.holds.size && decoding.peekVarUint(d) === syncProtocol.messageYjsSyncStep1) {
@@ -246,7 +336,9 @@ export class CollabProvider {
             } else if (kind === syncProtocol.messageYjsSyncStep2) {
                 this.retry = 0;
                 this.setStatus('synced');
-                this.resolveSynced();
+                this.scheduleReceipt();
+                window.clearTimeout(this.joinTimer);
+                this.settleJoin(null);
                 // 上线后把自己的在线状态补发一次
                 if (this.awareness.getLocalState()) {
                     this.onAwarenessUpdate({added: [this.doc.clientID], updated: [], removed: []}, null);
@@ -257,9 +349,25 @@ export class CollabProvider {
         case MSG_AWARENESS:
             awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(d), this);
             break;
-        case MSG_WELCOME:
-            this.welcome = JSON.parse(decoding.readVarString(d)) as Welcome;
-            this.setPerms(this.welcome.perms);
+        case MSG_WELCOME: {
+            const welcome = JSON.parse(decoding.readVarString(d)) as Welcome;
+            if (this.welcome && this.welcome.uid !== welcome.uid) {
+                this.fail(CLOSE_UNAUTHORIZED, 'account changed');
+                return;
+            }
+            if (welcome.room !== this.room || !Number.isSafeInteger(welcome.generation) ||
+                (this.generation !== undefined && this.generation !== welcome.generation)) {
+                this.fail(CLOSE_NEW_GENERATION, 'document replaced');
+                return;
+            }
+            this.generation = welcome.generation;
+            this.welcome = welcome;
+            this.welcomed = true;
+            this.setPerms(welcome.perms);
+            break;
+        }
+        case MSG_COMMITTED:
+            this.barriers.get(decoding.readVarString(d))?.(true);
             break;
         case MSG_ROSTER:
             this.rosterListeners.forEach(fn => fn());
@@ -281,6 +389,7 @@ export class CollabProvider {
         if (origin === this) {
             return;
         }
+        this.localRevision++;
         if (this.holds.size) {
             this.held.push(update);
             return;
@@ -288,7 +397,11 @@ export class CollabProvider {
         this.sendUpdate(update);
     };
 
-    private sendUpdate (update: Uint8Array): void {
+    private sendUpdate (update: Uint8Array, replay = false): void {
+        if (!replay && this.journal) {
+            this.journal.append(update);
+            this.scheduleReceipt();
+        }
         const e = encoding.createEncoder();
         encoding.writeVarUint(e, MSG_SYNC);
         syncProtocol.writeUpdate(e, update);
@@ -315,6 +428,11 @@ export class CollabProvider {
 
     destroy (): void {
         this.destroyed = true;
+        window.clearTimeout(this.receiptTimer);
+        this.journal?.close();
+        window.clearTimeout(this.joinTimer);
+        this.cancelBarriers();
+        this.settleJoin(new Error('cancelled'));
         window.clearTimeout(this.retryTimer);
         window.removeEventListener('beforeunload', this.onUnload);
         this.doc.off('update', this.onDocUpdate);

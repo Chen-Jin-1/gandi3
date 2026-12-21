@@ -82,7 +82,7 @@ export const freshMask = (mode: TerrainMode): number => (mode === 'corner' ? 15 
 export const coverageOf = (terrain: Terrain, tiles: Record<string, number>): {kinds: number; total: number} => {
     const seen = new Set<number>();
     for (const key of Object.keys(tiles)) {
-        const mask = terrain.mode === 'blob' ? reduceBlobMask(tiles[key]) : tiles[key];
+        const mask = terrain.mode === 'blob' ? reduceBlobMask(tiles[key]) : tiles[key] & 255;
         if (!(terrain.mode === 'corner' && mask === 0)) {
             seen.add(mask);
         }

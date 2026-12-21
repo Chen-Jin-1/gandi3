@@ -2,6 +2,7 @@ const EventEmitter = require('events');
 const AssetUtil = require('../util/tw-asset-util');
 const StringUtil = require('../util/string-util');
 const log = require('../util/log');
+const uiFontType = {name: 'Font', contentType: 'font/ttf', runtimeFormat: 'ttf', immutable: true};
 
 /**
  * @typedef InternalFont
@@ -18,6 +19,7 @@ class FontManager extends EventEmitter {
     constructor (runtime) {
         super();
         this.runtime = runtime;
+        this.uiFaces = new Map();
         /** @type {Array<InternalFont>} */
         this.fonts = [];
     }
@@ -72,7 +74,7 @@ class FontManager extends EventEmitter {
      * @param {string} fallback
      * @param {Asset} asset scratch-storage asset
      */
-    addCustomFont (family, fallback, asset) {
+    addCustomFont (family, fallback, asset, uiLabel) {
         if (!this.isValidFamily(family)) {
             throw new Error('Invalid family');
         }
@@ -81,6 +83,7 @@ class FontManager extends EventEmitter {
             system: false,
             family,
             fallback,
+            uiLabel,
             asset
         });
 
@@ -112,7 +115,48 @@ class FontManager extends EventEmitter {
         this.changed();
     }
 
+    // CSS 族名只使用素材 id，显示名允许中文和空格。这里只注册项目内的字体文件，不加载远程 CSS。
+    async prepareUI (data, format, label) {
+        const storage = this.runtime.storage;
+        const asset = storage.createAsset(storage.AssetType.Font || uiFontType, format, data, null, true);
+        const family = 'GandiUI_' + asset.assetId;
+        const face = new FontFace(family, data);
+        await face.load();
+        return {family, asset, label, face};
+    }
+
+    installUI ({family, asset, label, face}) {
+        if (this.hasFont(family)) return;
+        const fonts = typeof document !== 'undefined' && document.fonts || globalThis.fonts;
+        if (fonts && face) {
+            fonts.add(face);
+            this.uiFaces.set(family, {fonts, face});
+        }
+        this.addCustomFont(family, 'sans-serif', asset, label);
+    }
+
+    async loadUI (records, zip, guard) {
+        for (const row of records) {
+            if (!row || typeof row.uiLabel !== 'string' || typeof row.md5ext !== 'string' ||
+                !/^[0-9a-f]{32}\.(ttf|otf|woff2?)$/.test(row.md5ext) || row.family !== 'GandiUI_' + row.md5ext.split('.')[0] ||
+                this.hasFont(row.family)) continue;
+            const storage = this.runtime.storage;
+            try {
+                const asset = await AssetUtil.getByMd5ext(this.runtime, zip, storage.AssetType.Font || uiFontType, row.md5ext);
+                if (!asset) continue;
+                const face = typeof FontFace === 'function' ? await new FontFace(row.family, asset.data).load() : null;
+                if (guard) guard();
+                this.installUI({family: row.family, label: row.uiLabel, asset, face});
+            } catch (e) {
+                if (guard) guard();
+                log.warn('界面字体无法装入', e);
+            }
+        }
+    }
+
     clear () {
+        for (const {fonts, face} of this.uiFaces.values()) fonts.delete(face);
+        this.uiFaces.clear();
         const hadNonSystemFont = this.fonts.some(i => !i.system);
         this.fonts = [];
         if (hadNonSystemFont) {
@@ -156,6 +200,7 @@ class FontManager extends EventEmitter {
             if (!font.system) {
                 const asset = font.asset;
                 serialized.md5ext = `${asset.assetId}.${asset.dataFormat}`;
+                if (font.uiLabel) serialized.uiLabel = font.uiLabel;
             }
 
             return serialized;

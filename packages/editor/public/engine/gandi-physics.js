@@ -1,4 +1,4 @@
-globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-18T01:22:52.254Z';
+globalThis.__GANDI_ENGINE_BUILD__ = '2026-12-19T08:35:26.114Z';
 (() => {
   var __create = Object.create;
   var __defProp = Object.defineProperty;

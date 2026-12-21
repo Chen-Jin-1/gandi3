@@ -9,8 +9,8 @@ import {
 import {formatInviteShare} from '../client/invite';
 import {clientBridge, type HostCollaboration, type HostDesktopCollabAuth} from '@/client/mode';
 import {
-    fatalMessageKey, flushCollab, getCollabState, joinRoom, leaveRoom, onCollabState, onRosterChanged,
-    prepareCollabOffline
+    fatalMessageKey, closeCurrentRoom, confirmCollabWrites, getCollabState, joinRoom, leaveRoom, onCollabState, onRosterChanged,
+    prepareCollabExit, prepareCollabOffline
 } from '../session';
 import {CLOSE_UNAUTHORIZED} from '../client/provider';
 import Dropdown from './Dropdown';
@@ -290,7 +290,7 @@ const HostEntry: React.FC<{host: HostCollaboration; onOpen: (id: string) => void
         }
     };
     const start = (): Promise<void> => run(async () => {
-        if (!window.confirm(t('测试期间，云存仅对开启协作的作品开放。云端容量有限：达到上限时，较旧的协作作品可能被移除，请自行保留本地副本。正式版不会按此测试策略移除作品。确定开启协作吗？'))) {
+        if (!window.confirm(t('开启协作将上传作品和素材，建议保留本地副本。确定开启协作吗？'))) {
             return;
         }
         if (!signedIn()) adoptSession(await host.session());
@@ -302,7 +302,7 @@ const HostEntry: React.FC<{host: HostCollaboration; onOpen: (id: string) => void
             host.onRoomCreated?.(room.id);
             onOpen(room.id);
         } catch (e) {
-            if (createdRoomId) await api.deleteRoom(createdRoomId).catch(() => undefined);
+            if (createdRoomId) await removeDraft(createdRoomId).catch(() => undefined);
             throw e;
         }
     });
@@ -341,6 +341,12 @@ const HostEntry: React.FC<{host: HostCollaboration; onOpen: (id: string) => void
     );
 };
 
+// 进房或宿主绑定失败时，已成功上传的房间必须保留。先查状态以兼容尚不支持条件删除的服务端。
+const removeDraft = async (id: string): Promise<void> => {
+    const {room} = await api.room(id);
+    if (!room.initialized) await api.deleteRoom(id, room.generation);
+};
+
 /** 协作名字用作品名（和标题栏同一份记录）。 */
 const documentTitle = (): string => {
     const namespace = clientBridge()?.documentNamespace;
@@ -375,7 +381,7 @@ const StartCollab: React.FC<{desktopAuth: HostDesktopCollabAuth | null; onOpen: 
         } catch (e) {
             if (createdRoomId) {
                 try {
-                    await api.deleteRoom(createdRoomId);
+                    await removeDraft(createdRoomId);
                 } catch (cleanupError) {
                     console.warn('[collab] could not remove unfinished collaboration', cleanupError);
                 }
@@ -521,7 +527,10 @@ const Manage: React.FC<{roomId: string}> = ({roomId}) => {
         setError(null);
         setClosing(true);
         try {
-            await flushCollab().catch(() => undefined);
+            if (!await confirmCollabWrites()) {
+                setError(t('未能确认云端写入，已取消关闭协作。请保留本地副本并稍后重试。'));
+                return;
+            }
             try {
                 await prepareCollabOffline();
             } catch (error) {
@@ -542,8 +551,7 @@ const Manage: React.FC<{roomId: string}> = ({roomId}) => {
                     return;
                 }
             }
-            await api.deleteRoom(roomId);
-            leaveRoom();
+            await closeCurrentRoom(roomId);
             await desktopAuth?.onRoomClosed?.(roomId);
             toast.info(
                 desktopAuth?.syncLocalNow
@@ -592,9 +600,9 @@ const Manage: React.FC<{roomId: string}> = ({roomId}) => {
                                     type="button"
                                     className="collab-btn is-danger"
                                     onClick={() => void act(async () => {
-                                        if (m.uid === me?.uid) await prepareCollabOffline();
+                                        if (m.uid === me?.uid) await prepareCollabExit();
                                         await api.removeMember(roomId, m.uid);
-                                        if (m.uid === me?.uid) {
+                                        if (m.uid === me?.uid && getCollabState().room === roomId) {
                                             leaveRoom();
                                         }
                                     })}
@@ -733,7 +741,7 @@ const CollabPanel: React.FC = () => {
     const exit = async (signOutAfter: boolean): Promise<void> => {
         setExitError(null);
         try {
-            await prepareCollabOffline();
+            await prepareCollabExit();
             leaveRoom();
             if (signOutAfter) {
                 signOut();

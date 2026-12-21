@@ -407,6 +407,47 @@ test('触发方式：长按、轻点、双击、连发', async t => {
     t.end();
 });
 
+test('鼠标侧键分别录入、保存、按住和释放，不触发左键动作', async t => {
+    const {vm, input, tick} = await setup();
+    const mouse = (button, isDown) => vm.postIOData('mouse', {button, isDown, x: 1, y: 1, canvasWidth: 480, canvasHeight: 360});
+    const cfg = input.getConfig();
+    cfg.binds.push({action: 'pause', group: 'main', input: 'mouse:left'});
+    input.setConfig(cfg);
+    for (const [button, action, source] of [[3, 'jump', 'mouse:back'], [4, 'up', 'mouse:forward']]) {
+        const handle = input.listen(action, 'key');
+        tick();
+        mouse(button, true);
+        tick();
+        t.equal(handle.state, 'done');
+        t.equal(input.bindsFor(action, 'key')[0].input, source);
+        mouse(button, false);
+        tick();
+    }
+    const saved = input.exportJSON();
+    input.resetAll();
+    input.loadJSON(saved);
+    t.same(input.bindsFor('up', 'key'), [{input: 'mouse:forward'}, {input: 'key:w'}]);
+    mouse(3, true);
+    tick();
+    t.ok(input.is('jump', 'pressed'));
+    t.notOk(input.is('up', 'held'));
+    mouse(4, true);
+    tick();
+    t.ok(input.is('up', 'held'));
+    t.ok(input.is('jump', 'held'));
+    t.notOk(input.is('pause', 'held'));
+    mouse(3, false);
+    tick();
+    t.ok(input.is('jump', 'released'));
+    t.ok(input.is('up', 'held'));
+    mouse(4, false);
+    tick();
+    t.ok(input.is('up', 'released'));
+    t.equal(S.labelOfSource('mouse:back'), '鼠标侧键 4（后退）');
+    t.equal(S.labelOfSource('mouse:forward', {lang: 'en'}), 'Mouse 5 (Forward)');
+    t.end();
+});
+
 test('改键：录一个新键，冲突时交换；Esc 取消；超时取消；保留键录不进去', async t => {
     const {input, tick, down, up} = await setup();
     let h = input.listen('jump', 'key');

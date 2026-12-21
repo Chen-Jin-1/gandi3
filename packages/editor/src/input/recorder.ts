@@ -3,11 +3,12 @@
  *
  * 键盘：窗口捕获阶段拿键，拿到的键不再往下传（不进作品、不触发编辑器快捷键）。Esc 是取消；
  * 要把 Esc 绑给「取消」「暂停」这类动作，点录键条上的「Esc」（`data-rec-esc`），和「鼠标左键」一个办法。
- * 按住修饰键再按主键录成组合键；只按修饰键再松开，录的是修饰键本身。鼠标中键、右键、滚轮也认。
+ * 按住修饰键再按主键录成组合键；只按修饰键再松开，录的是修饰键本身。鼠标中键、右键、侧键、滚轮也认。
  * 手柄：逐帧读 getGamepads，按下的新键就是（扳机按到底也是）；推摇杆录成那一个方向（「左摇杆 ↑」），
  * 要先回中再推过去才算（开始时正推着的不算）。一次只录一个键：动作只有按键一种。
  */
 import {inputRuntime, type Binding, type Device} from './model';
+import {guardMouseNavigation} from './mouseButtons';
 
 export interface RecordJob {
     device: Device;
@@ -77,6 +78,15 @@ export const record = (job: RecordJob): (() => void) => {
         };
         const onPointerDown = (e: PointerEvent): void => {
             const target = e.target as Element | null;
+            // 非左键在录制条上也应按实际键号录入，不能触发下面的快捷按钮。
+            if (e.button !== 0) {
+                const source = lib.mouseSourceOf(e.button);
+                if (!source) return;
+                guardMouseNavigation(e);
+                swallow(e);
+                take(source, Array.from(held));
+                return;
+            }
             // 录制条里的「鼠标左键」按钮：显式录成鼠标左键，支持按住修饰键组合（#643）
             if (target?.closest?.('[data-rec-left]')) {
                 swallow(e);
@@ -90,12 +100,7 @@ export const record = (job: RecordJob): (() => void) => {
             }
             // 面板上的「取消」照常能点；左键点别处也算取消，免得作者点哪都录成鼠标左键
             if (target?.closest?.('[data-rec-keep]')) return;
-            if (e.button === 0) {
-                cancel();
-                return;
-            }
-            swallow(e);
-            take(lib.mouseSourceOf(e.button), Array.from(held));
+            cancel();
         };
         const onContext = (e: Event): void => e.preventDefault();
         const onWheel = (e: WheelEvent): void => {

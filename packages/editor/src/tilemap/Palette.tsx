@@ -143,17 +143,16 @@ const drawMask = (
         const cy = y + (h / 2);
         const arms: Array<[number, number, number]> = [[1, cx, y + 2], [2, x + w - 2, cy], [4, cx, y + h - 2], [8, x + 2, cy]];
         for (const pass of [0, 1]) {
-            c.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.7)' : on;
             c.lineWidth = pass === 0 ? 5 : 2.5;
             c.lineCap = 'round';
-            c.beginPath();
             for (const [bit, px, py] of arms) {
-                if (mask & bit) {
-                    c.moveTo(cx, cy);
-                    c.lineTo(px, py);
-                }
+                if (!(mask & bit)) continue;
+                c.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.7)' : mask & (bit << 8) ? '#ff942e' : on;
+                c.beginPath();
+                c.moveTo(cx, cy);
+                c.lineTo(px, py);
+                c.stroke();
             }
-            c.stroke();
         }
         c.beginPath();
         c.arc(cx, cy, Math.max(2.5, Math.min(w, h) * 0.1), 0, Math.PI * 2);
@@ -171,7 +170,7 @@ const drawMask = (
             [128, 0, 0], [1, 1, 0], [2, 2, 0], [64, 0, 1], [0, 1, 1], [4, 2, 1], [32, 0, 2], [16, 1, 2], [8, 2, 2]
         ];
         for (const [bit, col, row] of cells) {
-            c.fillStyle = bit === 0 || (mask & bit) ? on : off;
+            c.fillStyle = mask & (bit << 8) ? '#ff942e' : bit === 0 || (mask & bit) ? on : off;
             c.fillRect(gx + (col * size), gy + (row * size), size - 1, size - 1);
         }
         c.strokeStyle = 'rgba(0,0,0,0.7)';

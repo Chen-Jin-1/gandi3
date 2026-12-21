@@ -14,6 +14,8 @@
 import '../uuidShim';
 import {Buffer} from 'buffer';
 import VM from 'scratch-vm';
+import {workerStage} from './gpuStage';
+import {numericPool} from './numericPool';
 import Renderer from 'scratch-render';
 import ScratchStorage from 'scratch-storage';
 import svgRenderer from 'scratch-svg-renderer';
@@ -25,7 +27,7 @@ type Any = any;
 (globalThis as unknown as {Buffer: typeof Buffer}).Buffer ??= Buffer;
 
 export type HostMessage =
-    | {type: 'ready'; loadMs: number}
+    | {type: 'ready'; loadMs: number; targets: string[]}
     | {type: 'stats'; steps: number; stepMs: number; maxStep: number; secs: number}
     | {type: 'keys'; value: number}
     | {type: 'error'; message: string};
@@ -34,6 +36,7 @@ export interface BootOptions {
     canvas: HTMLCanvasElement | OffscreenCanvas;
     bytes: ArrayBuffer;
     emit: (msg: HostMessage) => void;
+    afterStep?: () => void;
 }
 
 export interface Host {
@@ -43,16 +46,19 @@ export interface Host {
     postIO: (device: string, data: unknown) => void;
 }
 
-export const bootRuntime = async ({canvas, bytes, emit}: BootOptions): Promise<Host> => {
+export const bootRuntime = async ({canvas, bytes, emit, afterStep}: BootOptions): Promise<Host> => {
     const t0 = performance.now();
     const vm: Any = new VM();
+    vm.runtime.numericWorkers = numericPool();
+    const gpuStage = await workerStage(canvas, vm.runtime);
     vm.setCompilerOptions({enabled: true, warpTimer: true});
     const storage: Any = new ScratchStorage();
     useNativeFetch(storage);
     vm.attachStorage(storage);
     vm.attachV2BitmapAdapter(new svgRenderer.BitmapAdapter());
 
-    const renderer: Any = new Renderer(canvas);
+    const renderer: Any = new Renderer(gpuStage?.webgl || canvas);
+    renderer.gpuStage = gpuStage;
     renderer.setLayerGroupOrdering(['background', 'video', 'pen', 'sprite']);
     vm.attachRenderer(renderer);
     renderer.setStageSize(-240, 240, -180, 180);
@@ -76,6 +82,7 @@ export const bootRuntime = async ({canvas, bytes, emit}: BootOptions): Promise<H
         try {
             return step.apply(this, args);
         } finally {
+            afterStep?.();
             const dt = performance.now() - s;
             steps++;
             stepMs += dt;
@@ -96,7 +103,7 @@ export const bootRuntime = async ({canvas, bytes, emit}: BootOptions): Promise<H
         windowStart = now;
     }, 1000);
 
-    emit({type: 'ready', loadMs: performance.now() - t0});
+    emit({type: 'ready', loadMs: performance.now() - t0, targets: rt.targets.map((t: Any) => t.id)});
     return {
         vm,
         greenFlag: () => vm.greenFlag(),

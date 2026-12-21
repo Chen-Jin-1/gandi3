@@ -2,7 +2,7 @@
  * 地形：自动拼接。
  *
  * 「这一格是草地」是一层意思，边角用哪一块瓦片由这里查表决定。地形定义在图块集上：
- *   {id, name, mode, tiles, outside, joins, at}
+ *   {id, name, mode, tiles, outside, joins, joinWith, at}
  * tiles 是 {瓦片号: 掩码}：这种地形用到的每一块瓦片，各是哪种连接（照 Godot 的地形、Tiled 的 Wang 集，
  * 连接记在每块瓦片上，素材怎么排都行）。模板（TEMPLATES）只是一键把一片瓦片的掩码填好的预设。
  *
@@ -17,6 +17,7 @@
  *           格子的四个角落在不在这片地形里。适合草地、水岸这种成片的地面，边缘是圆的。
  *   blob    整套，47 块，7×7。八个方向都看（角只在两条邻边都在时才算）。适合有内角的墙体。
  *
+ * edge 和 blob 低八位记所有连接，高八位标出其中接 joins 或 joinWith 的方向。
  * 不另存一层「这一格是什么地形」：格子里放的是哪块瓦片，反查一下就知道它属于哪种地形、是哪种
  * 邻接。所以拼出来的结果就是普通瓦片，读档不用重算，手工改一格也不会和地形数据对不上。
  *
@@ -183,7 +184,7 @@ const hash = (c, r) => {
  * @returns {object} 地形。
  */
 /**
- * 收拾 {瓦片号: 掩码}：号是正整数，掩码是 0–255 的整数；别的丢掉。
+ * 收拾 {瓦片号: 掩码}：号是正整数，低八位是连接，高八位标出其中接其他地形的方向；别的丢掉。
  * @param {*} tiles 传进来的值。
  * @returns {?object} 收拾好的；不是对象就是 null（老作品，按 at 推）。
  */
@@ -193,7 +194,8 @@ const cleanTiles = tiles => {
     for (const key of Object.keys(tiles)) {
         const index = Number(key);
         const mask = Number(tiles[key]);
-        if (Number.isInteger(index) && index >= 1 && Number.isInteger(mask) && mask >= 0 && mask <= 255) out[index] = mask;
+        if (Number.isInteger(index) && index >= 1 && Number.isInteger(mask) && mask >= 0 && mask <= 0xFFFF &&
+            ((mask >>> 8) & ~mask) === 0) out[index] = mask;
     }
     return out;
 };
@@ -220,7 +222,8 @@ const makeTerrain = (options = {}) => ({
  * 一套图块集的地形查表，按图块集现在的列数和图建好后缓存在图块集上。
  * @param {Tileset} tileset 图块集。
  * @returns {{byIndex: Map<number, {terrain: object, mask: number}>, tiles: Map<string, Map<number, Array<number>>>,
- *     missing: Map<string, Array<number>>, joined: Map<number, Set<object>>}} byIndex 瓦片号 → 它是哪种地形的哪种邻接；
+ *     missing: Map<string, Array<number>>, joined: Map<number, Set<object>>, transitions: Set<object>}} byIndex 瓦片号 → 它是哪种地形的哪种邻接；
+ *     transitions 是配过过渡瓦片的地形集合。
  *     tiles 地形 id → 掩码 → 瓦片号；missing 地形 id → 模板里缺的掩码；joined 瓦片号 → 把它当自己人的那几种地形。
  */
 const tableOf = tileset => {
@@ -232,6 +235,7 @@ const tableOf = tileset => {
     const tiles = new Map();
     const missing = new Map();
     const joined = new Map();
+    const transitions = new Set();
     const columns = tileset.columns;
     for (const terrain of terrains) {
         const mode = MODES[terrain.mode];
@@ -255,7 +259,8 @@ const tableOf = tileset => {
         for (const key of Object.keys(own)) {
             const index = Number(key);
             // 整套模式的角只在两条邻边都连着时才算：作者点出来的多余的角在这里收掉，查表才对得上
-            const mask = terrain.mode === 'blob' ? reduceBlob(own[key]) : own[key];
+            const base = terrain.mode === 'blob' ? reduceBlob(own[key]) : own[key] & 255;
+            const mask = terrain.mode === 'corner' ? base : base | (own[key] & (base << 8));
             // 四角模式里掩码 0 是空，不占瓦片
             if (terrain.mode === 'corner' && mask === 0) continue;
             wanted.add(mask);
@@ -264,6 +269,7 @@ const tableOf = tileset => {
             if (atlas && atlas.blank && atlas.blank[index] === 1) continue;
             if (!map.has(mask)) map.set(mask, []);
             map.get(mask).push(index);
+            if (mask > 255) transitions.add(terrain);
             // 一块瓦片只归先定义的那种地形
             if (!byIndex.has(index)) byIndex.set(index, {terrain, mask});
         }
@@ -272,7 +278,7 @@ const tableOf = tileset => {
             if (!map.has(mask)) lacks.push(mask);
         }
     }
-    tileset._terrainTable = {byIndex, tiles, missing, joined};
+    tileset._terrainTable = {byIndex, tiles, missing, joined, transitions};
     tileset._terrainKey = key;
     return tileset._terrainTable;
 };
@@ -301,9 +307,12 @@ const nearest = (map, modeName, mask) => {
     let best = Infinity;
     let list = [];
     for (const [have, tiles] of map) {
+        // 先匹配形状，再挑过渡方向。没有对应过渡时优先普通瓦片，避免把泥土画到草地一侧。
         let cost = 0;
         for (const [bit, weight] of weights) {
-            if ((have & bit) !== (mask & bit)) cost += weight;
+            if ((have & bit) !== (mask & bit)) cost += weight * 64;
+            const transition = bit << 8;
+            if ((have ^ mask) & transition) cost += (have & transition) ? 5 : 1;
         }
         if (cost < best) {
             best = cost;
@@ -422,6 +431,8 @@ const terrainEdits = (read, tileset, terrain, slot, points, on, size, vertices =
     }
     const outside = terrain.outside !== 'empty';
     const joined = table.joined;
+    // 左移到对应方向时，同时写入普通连接位和过渡位。旧地形仍只看普通连接。
+    const otherLink = table.transitions.has(terrain) ? 0x101 : 1;
     const joinWith = lookup && terrain.joinWith && terrain.joinWith.length ? new Set(terrain.joinWith) : null;
     const inside = (c, r) => c >= 0 && r >= 0 && c < size.cols && r < size.rows;
     /*
@@ -431,24 +442,24 @@ const terrainEdits = (read, tileset, terrain, slot, points, on, size, vertices =
      */
     const member = (c, r, fc, fr) => {
         const state = override.get(key(c, r));
-        if (typeof state === 'boolean') return state;
-        if (maskAt(c, r) >= 0) return true;
+        if (typeof state === 'boolean') return state ? 1 : 0;
+        if (maskAt(c, r) >= 0) return 1;
         // 「也算同一种」的瓦片：旁边的地形不朝它画边
         if (joined.size > 0) {
             const cell = read(c, r);
             if (cell !== 0 && ((cell >>> SLOT_SHIFT) & SLOT_MASK) === slot) {
                 const owners = joined.get(cell & INDEX_MASK);
-                if (owners && owners.has(terrain)) return true;
+                if (owners && owners.has(terrain)) return otherLink;
             }
         }
         // 另一张图上的：那一整套瓦片集，或者那上面的某种地形
         if (joinWith) {
             const cell = read(c, r);
             const other = cell !== 0 ? lookup(cell) : null;
-            if (other && (joinWith.has(other.tilesetId) || (other.terrainId && joinWith.has(other.terrainId)))) return true;
+            if (other && (joinWith.has(other.tilesetId) || (other.terrainId && joinWith.has(other.terrainId)))) return otherLink;
         }
-        if (!inside(c, r) && inside(fc, fr) && read(c, r) === 0) return outside;
-        return false;
+        if (!inside(c, r) && inside(fc, fr) && read(c, r) === 0) return outside ? 1 : 0;
+        return 0;
     };
     const blob = terrain.mode === 'blob';
     const done = new Set();
@@ -468,14 +479,16 @@ const terrainEdits = (read, tileset, terrain, slot, points, on, size, vertices =
                 }
                 // 没点到的格子：是这种地形才跟着改
                 if (state !== true && maskAt(c, r) < 0) continue;
-                const n = member(c, r - 1, c, r) ? 1 : 0;
-                const e = member(c + 1, r, c, r) ? 1 : 0;
-                const s = member(c, r + 1, c, r) ? 1 : 0;
-                const w = member(c - 1, r, c, r) ? 1 : 0;
+                const n = member(c, r - 1, c, r);
+                const e = member(c + 1, r, c, r);
+                const s = member(c, r + 1, c, r);
+                const w = member(c - 1, r, c, r);
                 let mask;
                 if (blob) {
-                    mask = reduceBlob(n | (member(c + 1, r - 1, c, r) ? 2 : 0) | (e << 2) | (member(c + 1, r + 1, c, r) ? 8 : 0) |
-                        (s << 4) | (member(c - 1, r + 1, c, r) ? 32 : 0) | (w << 6) | (member(c - 1, r - 1, c, r) ? 128 : 0));
+                    const raw = n | (member(c + 1, r - 1, c, r) << 1) | (e << 2) | (member(c + 1, r + 1, c, r) << 3) |
+                        (s << 4) | (member(c - 1, r + 1, c, r) << 5) | (w << 6) | (member(c - 1, r - 1, c, r) << 7);
+                    const base = reduceBlob(raw);
+                    mask = base | (raw & (base << 8));
                 } else {
                     mask = n | (e << 1) | (s << 2) | (w << 3);
                 }

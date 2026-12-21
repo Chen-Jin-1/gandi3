@@ -663,7 +663,7 @@ Blockly.hideChaffOnResize = function(opt_allowToolbox) {
   }
   if (!opt_allowToolbox) {
     var workspace = Blockly.getMainWorkspace();
-    if (workspace.toolbox_ &&
+    if (workspace && workspace.toolbox_ &&
         workspace.toolbox_.flyout_ &&
         workspace.toolbox_.flyout_.autoClose) {
       workspace.toolbox_.clearSelection();
@@ -683,7 +683,7 @@ Blockly.hideChaffInternal_ = function(opt_allowToolbox) {
   Blockly.DropDownDiv.hideWithoutAnimation();
   if (!opt_allowToolbox) {
     var workspace = Blockly.getMainWorkspace();
-    if (workspace.toolbox_ &&
+    if (workspace && workspace.toolbox_ &&
         workspace.toolbox_.flyout_ &&
         workspace.toolbox_.flyout_.autoClose) {
       workspace.toolbox_.clearSelection();

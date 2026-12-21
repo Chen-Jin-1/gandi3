@@ -27,6 +27,7 @@ import {TerrainIcon} from './Toolbar';
 import {setUi, type Collide, type Inspect, type Ui} from './state';
 import {spanPatch} from './Setup';
 import TagChips from './Tags';
+import {drawSheetRegion} from './thumbs';
 
 /**
  * 右卡片：当前选中东西的设置。卡片头上写着是谁——图层、标记、瓦片、地图、地形。
@@ -403,16 +404,8 @@ const TilePreview: React.FC<{tileset: Tileset; index: number; revision: number}>
             c.setTransform(dpr, 0, 0, dpr, 0, 0);
             c.clearRect(0, 0, box, box);
             c.imageSmoothingEnabled = false;
-            // 一格一格搬：格子之间有留空时，整片一起搬会把留空也画进去，中间多出缝
-            const cw = w / tilesW;
-            const ch = h / tilesH;
-            for (let y = 0; y < tilesH; y++) {
-                for (let x = 0; x < tilesW; x++) {
-                    c.drawImage(image,
-                        margin + ((col + x) * (tw + spacing)), margin + ((row + y) * (th + spacing)), tw, th,
-                        ((box - w) / 2) + (x * cw), ((box - h) / 2) + (y * ch), cw, ch);
-                }
-            }
+            drawSheetRegion(c, image, margin + (col * (tw + spacing)), margin + (row * (th + spacing)),
+                tw, th, spacing, tilesW, tilesH, (box - w) / 2, (box - h) / 2, w, h);
         };
         paint(0);
         if (frames <= 1) {
@@ -1042,7 +1035,7 @@ const JoinOtherSets: React.FC<{
     return (
         <Fold id="tilemap.terrain.joinWith" title={t('与其他瓦片集相接')}
             summary={joinWith.length ? t('{n} 项', {n: joinWith.length}) : t('无')}>
-            <span className="tme-count">{t('选中的瓦片集或地形在地图上与这种地形相邻时，视为同一种，相接处不显示边框')}</span>
+            <span className="tme-count">{t('勾选相接的瓦片集或地形。在「点连接」中，按住 Alt 点击过渡瓦片朝向它的边或角（橙色）。未配置过渡时按普通连接拼接。')}</span>
             {others.map(other => (
                 <div key={other.id} className="tme-chip-row">
                     <Tag on={joinWith.includes(other.id)} disabled={readOnly} title={t('这套瓦片集的任何一块')}

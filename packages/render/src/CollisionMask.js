@@ -467,6 +467,7 @@ const __fillGeometry = (plan, drawable, sil, linear) => {
     plan.stride = plane.stride;
     plan.words = plane.words;
     plan.plane = plane;
+    plan.maskVersion = sil._maskVersion;
     return true;
 };
 

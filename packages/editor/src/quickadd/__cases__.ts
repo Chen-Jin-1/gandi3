@@ -411,6 +411,27 @@ export const CASES: Case[] = [
 ];
 
 export const main = (argv: string[]): number => {
+    // 快照默认没开原版增强，也没装扩展。模拟两个低覆盖率的模板。
+    const sample = (key: string, shape: Template['shape'], words: string[]): Template => ({
+        ...TEMPLATES.find(t => t.opcode === 'control_wait')!,
+        key, opcode: key, shape, head: words.length, statements: [],
+        parts: words.map(lit => ({lit, core: lit, soft: false})),
+        literalLength: words.join('').length
+    });
+    const templates = [...TEMPLATES,
+        sample('operator_ternary', 'reporter', ['如果', '那么', '否则']),
+        sample('linkLists', 'stack', ['关联列表', '为键', '为值', '如果长度不同则'])
+    ];
+    const choices = parseSentence('如果', templates)[0].all.map(c => c.template.key);
+    for (const key of ['control_if', 'control_if_else', 'operator_ternary', 'linkLists']) {
+        const pinned = parseSentence('如果', templates, new Map([[0, key]]))[0];
+        if (choices.filter(k => k === key).length !== 1 || pinned.template.key !== key) {
+            throw new Error('候选缺失、重复或无法切换：' + key);
+        }
+    }
+    if (parseSentence('如果长度', templates)[0].template.key !== 'linkLists') {
+        throw new Error('完整关键词应该优先于部分匹配');
+    }
     const all = argv.includes('--all');
     const filter = argv.find(a => !a.startsWith('--'));
     let bad = 0;

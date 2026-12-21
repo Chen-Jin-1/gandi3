@@ -549,6 +549,7 @@ class InputManager {
     onMouseButton (button, isDown, fromTouch = false) {
         if (!this.active) return;
         const source = S.mouseSourceOf(button);
+        if (!source) return;
         if (isDown) this._press(source, 1, this.frame + 1, !fromTouch);
         else this._release(source, this.frame + 1);
     }

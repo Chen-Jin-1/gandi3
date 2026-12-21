@@ -81,6 +81,7 @@ class BitmapSkin extends Skin {
      * @fires Skin.event:WasAltered
      */
     setBitmap (bitmapData, costumeResolution, rotationCenter) {
+        this.gpuVersion = (this.gpuVersion || 0) + 1;
         if (this._texture) this._renderer._flushStampTexture(this._texture);
         if (!bitmapData.width || !bitmapData.height) {
             super.setEmptyImageData();

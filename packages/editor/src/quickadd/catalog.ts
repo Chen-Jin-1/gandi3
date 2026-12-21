@@ -512,28 +512,31 @@ export interface Filled {
     blocks: Map<number, Filled>;
 }
 
+/** 候选的单个字段，与完整文字共用默认值和下拉选项的显示规则。 */
+export const partText = (part: Part, i: number, values?: Map<number, string>, blocks?: Map<number, Filled>): string => {
+    if ('stmt' in part) {
+        return '';
+    }
+    if ('lit' in part) {
+        return part.lit;
+    }
+    const inner = blocks?.get(i);
+    if (inner) {
+        return templateText(inner.template, inner.values, inner.blocks);
+    }
+    const v = values?.get(i);
+    if (v !== undefined && v !== '') {
+        const opt = part.slot.options?.find(o => o.value === v);
+        return opt ? opt.label : v;
+    }
+    if (part.slot.kind === 'boolean') {
+        return '◇';
+    }
+    const opt = part.slot.options?.find(o => o.value === part.slot.fallback);
+    return opt ? opt.label : (part.slot.fallback || '…');
+};
+
 /** 这块积木的字，槽用值或「…」代替 —— 分段条和 tooltip 里用。 */
 export const templateText = (tpl: Template, values?: Map<number, string>, blocks?: Map<number, Filled>): string =>
-    tpl.parts.map<string>((part, i) => {
-        if ('stmt' in part) {
-            return '';
-        }
-        if ('lit' in part) {
-            return part.lit;
-        }
-        const inner = blocks?.get(i);
-        if (inner) {
-            return templateText(inner.template, inner.values, inner.blocks);
-        }
-        const v = values?.get(i);
-        if (v !== undefined && v !== '') {
-            const opt = part.slot.options?.find(o => o.value === v);
-            return opt ? opt.label : v;
-        }
-        if (part.slot.kind === 'boolean') {
-            return '◇';
-        }
-        const opt = part.slot.options?.find(o => o.value === part.slot.fallback);
-        return opt ? opt.label : (part.slot.fallback || '…');
-    }).filter(Boolean)
+    tpl.parts.map((part, i) => partText(part, i, values, blocks)).filter(Boolean)
         .reduce((line, word) => (!line || PUNCT_ONLY.test(word) ? line + word : `${line} ${word}`), '');

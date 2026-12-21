@@ -2711,6 +2711,13 @@ class RenderWebGL extends EventEmitter {
             this._directDraw = direct;
             this.dirty = true;
         }
+        if (direct && this.gpuStage && !this._uiOverlay && !this._snapshotCallbacks.length &&
+            !this.listenerCount('CanvasRenderReady') && !this._sceneSkins.size && !this.textureBudget.pending &&
+            this.gpuStage.draw(this, d => d.skin instanceof BitmapSkin && this._canStampDirectly(d, 0x1ff))) {
+            this.dirty = false;
+            this.peDirty = false;
+            return;
+        }
         if (direct) {
             this._drawPathStats.direct++;
             this.dirty = false;
@@ -2847,6 +2854,8 @@ class RenderWebGL extends EventEmitter {
             this.dirty = true;
         }
 
+        // 界面使用屏幕坐标，不进相机、碰撞、场景贴图和世界后处理。录屏与快照要包含它。
+        if (this._uiOverlay) this._drawUIOverlay();
         // 没人听（不录屏）就不发：emit 每次都要查一遍监听表
         if (this.listenerCount('CanvasRenderReady') !== 0) this.emit('CanvasRenderReady', gl.canvas);
         if (this._snapshotCallbacks.length > 0) {
@@ -2854,6 +2863,60 @@ class RenderWebGL extends EventEmitter {
             this._snapshotCallbacks.forEach(cb => cb(snapshot));
             this._snapshotCallbacks = [];
         }
+        if (this.gpuStage) this.gpuStage.present();
+    }
+
+    /** 界面没变化时只复用纹理，最后一个元素移除时把显存还给浏览器。 */
+    setUIOverlay (canvas) {
+        if (!canvas && !this._uiOverlay) return;
+        this.dirty = true;
+        if (!canvas) {
+            this._gl.deleteTexture(this._uiOverlay.texture);
+            this._uiOverlay = null;
+            return;
+        }
+        if (!this._uiOverlay) {
+            this._uiOverlay = {
+                texture: this._gl.createTexture(),
+                projection: twgl.m4.identity(),
+                model: twgl.m4.scaling([-2, -2, 1])
+            };
+        }
+        this._uiOverlay.pending = canvas;
+    }
+
+    _drawUIOverlay () {
+        const gl = this._gl;
+        const layer = this._uiOverlay;
+        this._doExitDrawRegion();
+        const shader = this._shaderManager.getShader(ShaderManager.DRAW_MODE.default, 0);
+        if (!shader) return;
+        twgl.bindFramebufferInfo(gl, null);
+        gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+        gl.useProgram(shader.program);
+        twgl.setBuffersAndAttributes(gl, shader, this._bufferInfo);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        if (layer.pending) {
+            gl.bindTexture(gl.TEXTURE_2D, layer.texture);
+            const premultiply = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+            try {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, layer.pending);
+            } finally {
+                gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+            }
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            layer.pending = null;
+        }
+        twgl.setUniforms(shader, {
+            u_projectionMatrix: layer.projection,
+            u_modelMatrix: layer.model,
+            u_skin: layer.texture
+        });
+        twgl.drawBufferInfo(gl, this._bufferInfo, gl.TRIANGLES);
     }
 
     /**
@@ -3302,6 +3365,44 @@ class RenderWebGL extends EventEmitter {
         return CollisionReference.referenceIsTouchingDrawables(this, drawableID, candidateIDs);
     }
 
+    /**
+     * 大批克隆体互相查询时，直接从空间网格取克隆下标，避免每只都扫描完整克隆表。
+     * 返回 null 交给调用方走完整路径，空数组表示周围确实没有候选。
+     * @param {number} drawableID 提问方。
+     * @param {Map<number,number>} byId 绘制编号到克隆顺序的映射。
+     * @returns {?number[]} 保持原顺序的候选下标。
+     */
+    nearbyCloneIndices (drawableID, byId) {
+        if (this.isTouchingDrawables !== __stockTouching || this._touchingBounds !== __stockTouchingBounds ||
+            this._candidatesTouching !== __stockCandidates || byId.size < 96) return null;
+        const grid = this._spatialSync();
+        // 调用方给的列表可能含离屏组，主网格无法排除这些对象。
+        if (!grid || grid.live !== grid.onCount || grid.onCount !== this._drawList.length) return null;
+        const self = this._allDrawables[drawableID];
+        const box = self && self._sgEntry;
+        if (!box || box.mode !== SpatialGrid.MODE_GRID || !SpatialGrid.isStock(self)) return null;
+        const limit = byId.size >> 1;
+        const always = grid.always;
+        if (always.length >= limit) return null;
+        const nearby = this._cloneNearby || (this._cloneNearby = []);
+        const stamp = grid.mark(box.l, box.r, box.b, box.t, nearby, limit - always.length);
+        if (stamp === -1) {
+            nearby.length = 0;
+            return null;
+        }
+        const indices = [];
+        for (let i = 0; i < nearby.length; i++) {
+            const index = byId.get(nearby[i].id);
+            if (index !== undefined) indices.push(index);
+        }
+        nearby.length = 0;
+        for (let i = 0; i < always.length; i++) {
+            const index = byId.get(always[i].id);
+            if (index !== undefined) indices.push(index);
+        }
+        return indices.sort((a, b) => a - b);
+    }
+
     isTouchingDrawables (drawableID, candidateIDs = this._drawList) {
         // A destroyed drawable leaves a hole in _allDrawables, and a caller can hand us its stale id
         // (or its own) after the drawable is gone. Reading _visible off the hole would throw.
@@ -3384,6 +3485,15 @@ class RenderWebGL extends EventEmitter {
             for (let i = 0; i < n; i++) {
                 const pooled = planPool[i] || (planPool[i] = CollisionMask.makePlan());
                 candPlans[i] = CollisionMask.fillPlan(pooled, candidates[i].drawable) ? pooled : null;
+            }
+            const gpu = this.gpuPixels || (this.gpuStage && this.gpuStage.pixels);
+            if (gpu && n <= 32 && bounds.width * bounds.height >= 16384) {
+                const hit = gpu.lookup(bounds, selfPlan, candPlans);
+                if (hit !== null) return __memoStore(this, self, candidateIDs, candidates, hit);
+                const before = performance.now();
+                const result = __scanFused(bounds, selfPlan, candidates, candPlans, point);
+                if (performance.now() - before >= 0.25) gpu.prepare(bounds, selfPlan, candPlans, result);
+                return __memoStore(this, self, candidateIDs, candidates, result);
             }
             return __memoStore(this, self, candidateIDs, candidates,
                 __scanFused(bounds, selfPlan, candidates, candPlans, point));
@@ -4188,6 +4298,20 @@ class RenderWebGL extends EventEmitter {
         }
     }
 
+    // 扩展可以接管单个角色或整个渲染器的运动。不能绕过这些回调，也不能漏掉跟随层。
+    canBatchMotion (id) {
+        const d = this._allDrawables[id];
+        return !!d && d._followers === null && this.updateDrawablePosition === OWN_POSITION &&
+            this.updateDrawableDirectionScale === OWN_DIRECTION_SCALE && d.updatePosition === OWN_DRAWABLE_POSITION &&
+            d.updateDirection === OWN_DRAWABLE_DIRECTION && d.updateScale === OWN_DRAWABLE_SCALE &&
+            d.setTransformDirty === OWN_DIRTY;
+    }
+
+    updateMotionBatch (count, ids, xs, ys, dirs, scaleX, scaleY) {
+        const all = this._allDrawables;
+        for (let i = 0; i < count; i++) all[ids[i]].updateMotion(i, xs, ys, dirs, scaleX, scaleY);
+    }
+
     /**
      * Update a drawable's position.
      * @param {number} drawableID The drawable's id.
@@ -4511,7 +4635,7 @@ class RenderWebGL extends EventEmitter {
         }
     }
 
-    _canStampDirectly (drawable) {
+    _canStampDirectly (drawable, effects = GHOST_MASK) {
         const skin = drawable.skin;
         if (this._drawThese !== OWN_DRAW_THESE) {
             // FX 代理和上下文保护的安装顺序不固定。只穿过这两层，中间有其他扩展就走完整绘制链。
@@ -4524,7 +4648,7 @@ class RenderWebGL extends EventEmitter {
             if (context && context.samplingWrapper === draw) draw = context.samplingOriginal;
             if (draw !== OWN_DRAW_THESE) return false;
         }
-        if (!this._isBatchable(drawable) || drawable.getUniforms !== OWN_DRAWABLE_UNIFORMS ||
+        if (!this._isBatchable(drawable, effects) || drawable.getUniforms !== OWN_DRAWABLE_UNIFORMS ||
             skin.getUniforms !== OWN_SKIN_UNIFORMS || skin.isDrawingSurface || skin.renderSkeleton) return false;
         if (skin instanceof SVGSkin) {
             return skin._svgImageLoaded && skin.prepareForStamp === OWN_SVG_STAMP &&
@@ -4648,8 +4772,7 @@ class RenderWebGL extends EventEmitter {
         gl.viewport(0, 0, pen._size[0], pen._size[1]);
         const projection = twgl.m4.ortho(0, pen._size[0], 0, pen._size[1], -1, 1, this._stampProjection);
         for (let i = 0; i < textures.length; i++) this._setTextureMinMag(textures[i], filters[i]);
-        this._instanceDepth.fill(0, 0, count);
-        this._uploadInstances(count, false);
+        this._uploadInstances(count, false, true);
         if (textures.length === 1) {
             this._drawInstances(shader, this._getSingleTextureUniforms(textures[0], projection), count, false);
         } else {
@@ -4940,9 +5063,9 @@ class RenderWebGL extends EventEmitter {
      * @returns {boolean} true if it can be batched.
      * @private
      */
-    _isBatchable (drawable) {
+    _isBatchable (drawable, effects = GHOST_MASK) {
         // 幽灵可以：成批画时每个角色带着自己的不透明度（a_instanceData.y）
-        return (drawable.enabledEffects === 0 || drawable.enabledEffects === GHOST_MASK) &&
+        return (drawable.enabledEffects & ~effects) === 0 &&
             drawable.enabledExtraEffect === 0 &&
             !drawable.customizedProjection &&
             /*
@@ -5018,12 +5141,13 @@ class RenderWebGL extends EventEmitter {
      * @param {boolean} [earlyZ] 画进的帧缓冲带深度缓冲，这一批够大时可以先画不透明像素。
      * @param {?Array<?object>} [rects] 每个角色在图集里的位置，没进图集是 null（见 TextureAtlas.js）。
      * @param {?Array<boolean>} [nearest] 每个角色要不要最近邻（只对进了图集的有用）。
+     * @param {boolean} [cull] 在实例数据中移除屏幕外的角色。
      * @returns {boolean} false if nothing was drawn because the instanced program could not be
      * built; the caller then draws the run one sprite at a time.
      * @private
      */
     _drawInstancedRun (drawables, start, end, textures, slots, projection, lit = false, earlyZ = false,
-        rects = null, nearest = null) {
+        rects = null, nearest = null, cull = false) {
         const gl = this._gl;
         const single = !lit && textures.length === 1;
         const shader = this._shaderManager.getShader(
@@ -5033,7 +5157,8 @@ class RenderWebGL extends EventEmitter {
         );
         // A program that failed to build is null; see _drawThese.
         if (!shader) return false;
-        const count = end - start;
+        const total = end - start;
+        let count = total;
         // 画笔区可能还占着这组实例缓冲，先交完图章再填入角色。
         this._doExitDrawRegion();
         // 不透明那一遍的程序编不出来就照原来一遍画完
@@ -5048,35 +5173,35 @@ class RenderWebGL extends EventEmitter {
         const data = this._instanceData;
         const depth = this._instanceDepth;
         const uv = this._instanceUV;
-        for (let i = 0; i < count; i++) {
+        let hasUV = false;
+        count = 0;
+        for (let i = 0; i < total; i++) {
             const drawable = this._allDrawables[drawables[start + i]];
+            // 批首在外层已检查。后续实例已解析纹理，保留请求记录，只省去上传和绘制。
+            if (cull && i && this._cullTest(drawable) !== RenderWebGL.CULL_ON_SCREEN) continue;
+            const uniforms = drawable.getUniforms();
+            const alpha = (drawable.enabledEffects & GHOST_MASK) === 0 ? 1 : uniforms.u_ghost;
+            if (alpha <= 0) continue;
             const entry = rects === null ? null : rects[i];
-            const b4 = i * 4;
+            const b4 = count * 4;
             if (entry === null) {
                 uv[b4] = 0;
                 uv[b4 + 1] = 0;
                 uv[b4 + 2] = 0;
                 uv[b4 + 3] = 0;
             } else {
+                hasUV = true;
                 uv[b4] = entry.x;
                 uv[b4 + 1] = entry.y;
                 uv[b4 + 2] = nearest[i] ? -entry.width : entry.width;
                 uv[b4 + 3] = entry.height;
             }
-            const uniforms = drawable.getUniforms();
-            const alpha = (drawable.enabledEffects & GHOST_MASK) === 0 ? 1 : uniforms.u_ghost;
-            const base = i * 4;
+            const base = b4;
             data[base + 2] = slots[i];
             data[base + 3] = alpha;
             // 最后面的是 1 附近，越往前越小；不分两遍画时恒为 0（和原来一样）
-            depth[i] = opaqueShader ? 1 - (2 * (i + 1) / (count + 1)) : 0;
-            if (alpha <= 0) {
-                // 全透明：缩放旋转写零，四个顶点叠在一点上，一个像素都不画（逐个画时这种角色直接跳过）
-                linear.fill(0, base, base + 4);
-                data[base] = 0;
-                data[base + 1] = 0;
-                continue;
-            }
+            if (opaqueShader) depth[count] = 1 - (2 * (i + 1) / (total + 1));
+            count++;
             // 矩阵从 drawable 的变换槽里读（getUniforms 已经把它算好了），一万个角色顺着内存读下去。
             const matrix = drawable._t;
             const m = drawable._b + SLOT_MATRIX;
@@ -5088,12 +5213,13 @@ class RenderWebGL extends EventEmitter {
             data[base + 1] = matrix[m + 13];
         }
 
+        if (!count) return true;
         const u = single && !opaqueShader ? this._getSingleTextureUniforms(textures[0], projection) :
             this._getInstanceUniforms(textures, projection);
 
         if (opaqueShader) {
             // 第一遍要从前往后：倒过来的一份传上去（顺着内存拷，很便宜），第二遍再传正着的
-            this._uploadInstances(count, true);
+            this._uploadInstances(count, true, false, !hasUV);
             gl.enable(gl.DEPTH_TEST);
             gl.depthFunc(gl.LESS);
             gl.depthMask(true);
@@ -5104,14 +5230,14 @@ class RenderWebGL extends EventEmitter {
             this._drawInstances(opaqueShader, u, count, false, drawables, start);
             if (blending) gl.enable(gl.BLEND);
             gl.depthMask(false);
-            this._uploadInstances(count, false);
+            this._uploadInstances(count, false, false, !hasUV);
             this._drawInstances(shader, u, count, lit, drawables, start);
             gl.depthMask(true);
             gl.disable(gl.DEPTH_TEST);
             return true;
         }
 
-        this._uploadInstances(count, false);
+        this._uploadInstances(count, false, true, !hasUV);
         this._drawInstances(shader, u, count, lit, drawables, start);
         return true;
     }
@@ -5140,10 +5266,11 @@ class RenderWebGL extends EventEmitter {
      * 把这一批的实例数据传上去。reversed：倒着传（第一个角色放最后），给从前往后画的那一遍。
      * @param {number} count 这一批几个。
      * @param {boolean} reversed 倒着传。
+     * @param {boolean} zeroDepth 不需要深度。
+     * @param {boolean} zeroUV 没有图集。
      * @private
      */
-    _uploadInstances (count, reversed) {
-        const gl = this._gl;
+    _uploadInstances (count, reversed, zeroDepth = false, zeroUV = false) {
         let linear = this._instanceLinear;
         let data = this._instanceData;
         let depth = this._instanceDepth;
@@ -5182,14 +5309,33 @@ class RenderWebGL extends EventEmitter {
         }
         const attribs = this._instanceBufferInfo.attribs;
         // 每批完整替换，允许驱动把上一批还在用的存储留给 GPU。高频覆盖同一段在部分 OpenGL 驱动上会卡死。
-        gl.bindBuffer(gl.ARRAY_BUFFER, attribs.a_instanceLinear.buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, linear.subarray(0, count * 4), gl.STREAM_DRAW);
-        gl.bindBuffer(gl.ARRAY_BUFFER, attribs.a_instanceData.buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, count * 4), gl.STREAM_DRAW);
-        gl.bindBuffer(gl.ARRAY_BUFFER, attribs.a_instanceDepth.buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, depth.subarray(0, count), gl.STREAM_DRAW);
-        gl.bindBuffer(gl.ARRAY_BUFFER, attribs.a_instanceUV.buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, uv.subarray(0, count * 4), gl.STREAM_DRAW);
+        this._uploadInstanceAttribute(attribs.a_instanceLinear, linear, count * 4, false);
+        this._uploadInstanceAttribute(attribs.a_instanceData, data, count * 4, false);
+        // WebGL 按字节数分配的缓冲区初始为全零。容量随属性对象一起失效。
+        this._uploadInstanceAttribute(attribs.a_instanceDepth, depth, count, zeroDepth);
+        this._uploadInstanceAttribute(attribs.a_instanceUV, uv, count * 4, zeroUV);
+    }
+
+    _uploadInstanceAttribute (attribute, data, length, zero) {
+        if (zero && attribute.zeroLength >= length) return;
+        // 静态批次只比较本次要读的前缀。图章、反序深度和普通批次共用同一份上传记录。
+        let previous = attribute.previous;
+        if (!zero && length >= 256 && length <= 262144) {
+            if (previous && attribute.previousLength >= length) {
+                let i = 0;
+                while (i < length && previous[i] === data[i]) i++;
+                if (i === length) return;
+            }
+            if (!previous || previous.length < length) previous = attribute.previous = new Float32Array(Math.min(262144, data.length));
+            previous.set(data.subarray(0, length));
+            attribute.previousLength = length;
+        } else {
+            attribute.previousLength = 0;
+        }
+        const gl = this._gl;
+        gl.bindBuffer(gl.ARRAY_BUFFER, attribute.buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, zero ? length * data.BYTES_PER_ELEMENT : data.subarray(0, length), gl.STREAM_DRAW);
+        attribute.zeroLength = zero ? length : 0;
     }
 
     /**
@@ -5829,7 +5975,7 @@ class RenderWebGL extends EventEmitter {
                     if (runEnd - drawableIndex >= RenderWebGL.INSTANCING_MIN_BATCH) {
                         for (let t = 0; t < textures.length; t++) this._setTextureMinMag(textures[t], filters[t]);
                         if (this._drawInstancedRun(drawables, drawableIndex, runEnd, textures, slots, projection, lit,
-                            Boolean(opts.earlyZ), rects, nearest)) {
+                            Boolean(opts.earlyZ), rects, nearest, cull)) {
                             currentShader = null;
                             uploadedProjection = null;
                             drawableIndex = runEnd - 1;
@@ -6372,6 +6518,12 @@ RenderWebGL.DIRECT_DRAW_ENABLED = true;
 RenderWebGL.FBO_READ_GRACE_FRAMES = 30;
 
 // 判断「方法被扩展换过没有」用的原函数（_canDrawDirect）。换过就退回老路径。
+const OWN_POSITION = RenderWebGL.prototype.updateDrawablePosition;
+const OWN_DIRECTION_SCALE = RenderWebGL.prototype.updateDrawableDirectionScale;
+const OWN_DRAWABLE_POSITION = Drawable.prototype.updatePosition;
+const OWN_DRAWABLE_DIRECTION = Drawable.prototype.updateDirection;
+const OWN_DRAWABLE_SCALE = Drawable.prototype.updateScale;
+const OWN_DIRTY = Drawable.prototype.setTransformDirty;
 const OWN_DRAW_THESE = RenderWebGL.prototype._drawThese;
 const FX_DRAW_BRIDGE = Symbol.for('gandi.fx.draw.v1');
 const FX_CONTEXT = Symbol.for('gandi.fx.context.v1');
@@ -6393,6 +6545,7 @@ const OWN_SYNC = GandiShaderManager.prototype.sync;
  * @type {object}
  */
 __stockSampleColor3b = RenderWebGL.sampleColor3b;
+const __stockTouching = RenderWebGL.prototype.isTouchingDrawables;
 const __stockTouchingBounds = RenderWebGL.prototype._touchingBounds;
 const __stockCandidates = RenderWebGL.prototype._candidatesTouching;
 const __stockFastBounds = Drawable.prototype.getFastBounds;

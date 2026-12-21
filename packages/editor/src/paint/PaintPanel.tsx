@@ -32,6 +32,12 @@ import {saveGifWebmProject} from './saveGifWebmProject';
 import {createGifFrameCostumes, gifCostumeDestination} from './gifFramesToCostumes';
 import GifCostumeDestinationDialog, {type GifCostumeDestination} from './GifCostumeDestinationDialog';
 import {canEdit} from '@/collab/session';
+import {compileCostume} from '@/gameUI/costume';
+import {ensureGameUI} from '@/gameUI/controls';
+import {writeSVG} from '@/paint2/io/svgOut';
+import {type Doc} from '@/paint2/model/doc';
+
+const SceneLayout = React.lazy(() => import('@/gameUI/Designer'));
 
 /**
  * The costume tab: the sprite's costumes down the side, the editor beside
@@ -385,6 +391,8 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
      * 把所有画板都拽过去。
      */
     const [selected, setSelected] = useState(0);
+    const [editingLayout, editLayout] = useState(false);
+    useEffect(() => { editLayout(false); }, [targetId, imageFile?.id]);
     /*
      * 造型条正在播放时预览到哪一帧；null 是没在播。
      *
@@ -529,10 +537,11 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
      * 新建一张空白造型并选中它，画布直接能画。造型条的「新建」和空状态的按钮是同一个动作。
      * 把 Promise 交回去：造型条要等它落定，才能把新造型搬进当时站着的那个文件夹（见 Timeline 的 addInto）。
      */
-    const createBlank = (): Promise<void> => {
+    const createBlank = (asUI = false): Promise<void> => {
         const blank = {
             // 舞台上画的是一张背景。
-            name: onStage ? t('背景') : t('造型'),
+            name: onStage ? t('背景') : asUI ? t('界面') : t('造型'),
+            ...(asUI ? {gandiUI: {version: 1, manual: false, layers: {}, nodes: []}} : {}),
             dataFormat: 'svg',
             rotationCenterX: 0,
             rotationCenterY: 0,
@@ -579,7 +588,7 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
                     className="paint-empty-create"
                     onClick={() => {
                         if (!targetId) return;
-                        void costumeChange(targetId, t('新建造型'), createBlank)
+                        void costumeChange(targetId, t('新建造型'), () => createBlank())
                             .catch((e: Error | undefined) => toast.error(e?.message || t('新建造型失败')));
                     }}
                 >
@@ -710,6 +719,27 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
             });
     };
 
+    const saveUIGroup = async (doc: Doc, name: string) => {
+        if (!targetId || !target || !canEdit('edit.costumes')) return;
+        const written = writeSVG(doc);
+        const asset = engine.storage.createAsset(engine.storage.AssetType.ImageVector, 'svg',
+            new TextEncoder().encode(written.svg), null, true);
+        const item = {name, dataFormat: 'svg', asset, assetId: asset.assetId, md5: asset.assetId + '.svg',
+            rotationCenterX: written.rotationCentre.x, rotationCenterY: written.rotationCentre.y,
+            gandiUI: compileCostume(doc)};
+        await costumeChange(targetId, t('将选中组另存为界面造型'), async () => {
+            await engine.vm.addCostume(item.md5, item, targetId);
+            if (targetById(targetId) !== target) return;
+            const index = target.getCostumes().indexOf(item);
+            if (index >= 0) setSelected(index);
+            engine.vm.emitTargetsUpdate?.();
+        }, selected);
+    };
+    // Existing scene-wide layouts belong to the stage. A sprite always opens its own costume.
+    if (editingLayout && onStage && !imageFile) return <React.Suspense fallback={null}>
+        <SceneLayout back={() => editLayout(false)} />
+    </React.Suspense>;
+
     // 「改哪个角色的造型」现在由编辑器自己管，见 paint2/ui/CostumeEditor 里
     // 保存那一段 —— 它得在写回的那一刻才知道当时打开的是谁。
 
@@ -765,6 +795,8 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
                   */}
                 <div className="paint-editor-host">
                     <CostumeEditor
+                        onSaveUIGroup={saveUIGroup}
+                        onEditSceneUI={onStage ? () => editLayout(true) : undefined}
                         followMedia={followMedia}
                         targetId={targetId}
                         index={shown}
@@ -870,6 +902,10 @@ const PaintPanel: React.FC<{targetId: string | null; followMedia?: boolean}> = (
                     onion={onion}
                     onToggleOnion={() => setOnion(v => !v)}
                     onCreate={createBlank}
+                    onCreateUI={onStage || !canEdit('edit.engine') ? undefined : async () => {
+                        await ensureGameUI();
+                        if (targetById(targetId) === target && canEdit('edit.costumes')) await createBlank(true);
+                    }}
                 /> : null}
             </div>
             {gifDestination ? <GifCostumeDestinationDialog initialTargetId={gifDestination.initialTargetId}

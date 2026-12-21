@@ -14,6 +14,17 @@ const StateManager = require('./state-manager');
 const {isStaleInput, isStaleField, isOperatorField} = require('../util/extensible-blocks.js');
 const {isAsyncMutation} = require('./async-procedure');
 
+// 这些输入只用于数值运算，不决定赋值、过程实参的类型，也不是扩展的变量名菜单。
+const LOCAL_NUMERIC_INPUTS = new Set([
+    'data_changevariableby', 'motion_movesteps', 'motion_turnright', 'motion_turnleft',
+    'motion_changexby', 'motion_changeyby', 'motion_setx', 'motion_sety', 'motion_gotoxy',
+    'looks_changesizeby', 'looks_setsizeto', 'control_wait', 'control_repeat',
+    'operator_add', 'operator_subtract', 'operator_multiply', 'operator_divide', 'operator_mod'
+]);
+
+// 编译器只解析第一行以 tw 开头的指令。折叠、缩放或改普通文字不影响代码。
+const directive = text => typeof text === 'string' && text.split('\n').find(line => /^tw\b/.test(line));
+
 /**
  * 「每次读取时重新计算」的参数：原型 mutation 的 argumentoptions 里那一项写成 `{"type": "lazy"}`。
  *
@@ -707,7 +718,10 @@ class Blocks {
             }
             break;
         case 'var_create':
-            this.resetCache(); // tw: more aggressive cache resetting
+            // 新增未被引用的变量不改变已生成的脚本。补回缺失变量、同名查找仍需重做解析。
+            if (Object.values(this._blocks).some(b => Object.values(b.fields).some(f =>
+                f.id === e.varId || f.value === e.varName))) this.resetCache();
+            else this.runtime._numericVariablesDirty = true;
             // Check if the variable being created is global or local
             // If local, create a local var on the current editing target, as long
             // as there are no conflicts, and the current target is actually a sprite
@@ -789,7 +803,7 @@ class Blocks {
             break;
         }
         case 'comment_create':
-            this.resetCache(); // tw: comments can affect compilation
+            if (directive(e.text)) this.resetCache();
             // The target this listener was made for, not whichever one is
             // selected: an editor showing several sprites at once would
             // otherwise put every note on the selected sprite.
@@ -813,7 +827,10 @@ class Blocks {
             this.emitProjectChanged();
             break;
         case 'comment_change':
-            this.resetCache(); // tw: comments can affect compilation
+            if (e.newContents_ && typeof e.newContents_.text === 'string' && editingTarget) {
+                const previous = editingTarget.comments[e.commentId];
+                if (previous && directive(previous.text) !== directive(e.newContents_.text)) this.resetCache();
+            }
             if (editingTarget) {
 
                 const currTarget = editingTarget;
@@ -867,7 +884,7 @@ class Blocks {
             }
             break;
         case 'comment_delete':
-            this.resetCache(); // tw: comments can affect compilation
+            if (editingTarget && directive(editingTarget.comments[e.commentId]?.text)) this.resetCache();
             if (editingTarget) {
                 const currTarget = editingTarget;
                 if (!Object.prototype.hasOwnProperty.call(currTarget.comments, e.commentId)) {
@@ -959,6 +976,7 @@ class Blocks {
             this.runtime._numericVariablesDirty = true;
             this.runtime._scriptOpcodePresence = null;
         }
+        this._cache.numericIndex = null;
         this._cache.inputs = {};
         this._cache.procedureParamNames = {};
         this._cache.procedureDefinitions = {};
@@ -1188,8 +1206,55 @@ class Blocks {
         this.emitProjectChanged();
 
         // 勾选框只管监视器显不显示，积木本身没变。
-        if (args.element !== 'checkbox') this.editVersion++;
+        if (args.element === 'checkbox') {
+            this._cache._monitored = null;
+            this.runtime.monitorBlocks._cache._monitored = null;
+            return;
+        }
+        this.editVersion++;
+        const parent = this._blocks[block.parent];
+        if (args.element === 'field' && block.opcode === 'math_number' && args.name === 'NUM' &&
+            parent && LOCAL_NUMERIC_INPUTS.has(parent.opcode) && this._invalidateLiteral(block)) return;
         this.resetCache();
+    }
+
+    // 只对不改变类型推断的常量做局部失效。所有克隆体共享同一个编译结果，
+    // 标记它即可挡住 Thread 的实例快速路径，不用复制整张表或遍历克隆体。
+    _invalidateLiteral (block) {
+        let root = block;
+        const seen = new Set();
+        while (root && root.parent !== null) {
+            if (seen.has(root.id)) return false;
+            seen.add(root.id);
+            root = this._blocks[root.parent];
+        }
+        if (!root || !root.topLevel) return false;
+        const top = root.id;
+        const cache = this._cache;
+        const scripts = cache.compiledScripts;
+        const invalidate = key => {
+            if (!Object.prototype.hasOwnProperty.call(scripts, key)) return;
+            if (scripts[key].success) scripts[key].value.invalidated = true;
+            delete scripts[key];
+        };
+        if (root.opcode === 'procedures_definition') {
+            const proto = this._getCustomBlockInternal(root);
+            if (!proto || !proto.mutation || String(proto.mutation.isglobal) === 'true') return false;
+            // 包括间接调用、内联和特化。过程树也会持有已生成的 JS，须同时失效。
+            const code = proto.mutation.proccode;
+            for (const key of Object.keys(scripts)) {
+                const entry = scripts[key];
+                if (!entry.success || !entry.value.procedureCodes || entry.value.procedureCodes.includes(code)) invalidate(key);
+            }
+            cache.compiledProcedures = {};
+        }
+        invalidate(top);
+        cache._executeCached = {};
+        cache.numericIndex = null;
+        cache.inputs = {};
+        cache.scripts = {};
+        cache._monitored = null;
+        return true;
     }
 
     updateBlockMutation (block, args) {
@@ -1390,7 +1455,8 @@ class Blocks {
             this.runtime.emitTargetBlocksChanged(e.targetId, ['update', changedBlockRecorder.state]);
         }
         if (didChange) this.editVersion++;
-        this.resetCache();
+        // 顶层脚本只改坐标时，积木连接和执行顺序都没有变化。
+        if (e.oldParent !== undefined || e.newParent !== undefined) this.resetCache();
 
         if (didChange) this.emitProjectChanged();
     }

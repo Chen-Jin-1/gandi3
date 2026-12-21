@@ -13,7 +13,7 @@ import fs from 'node:fs';
 
 const require = createRequire(import.meta.url);
 const bundle = process.env.COLLAB_ENGINE_BUNDLE;
-const {SyncEngine, ProjectSync, LOCAL, deriveBlocks, recordsFromVm, readBlocks, readBlock, halfAttached, between, reorder, spread, flattenPaint, unflatten, flattenScore, unflattenScore, diffFlat, fisOf} = require(bundle);
+const {SyncEngine, ProjectSync, LOCAL, deriveBlocks, recordsFromVm, readBlocks, readBlock, writeBlocks, halfAttached, between, reorder, spread, flattenPaint, unflatten, flattenScore, unflattenScore, diffFlat, fisOf} = require(bundle);
 const Y = require('yjs');
 
 const VM_ROOT = path.resolve(process.env.SCRATCH_VM_ROOT);
@@ -806,6 +806,36 @@ test('self-check corrections are reported, not just applied', async () => {
     peers.engB.stop();
 });
 
+for (const mode of ['save', 'failure', 'changed', 'stop']) {
+    test(`self-check protects local blocks before correction: ${mode}`, async () => {
+        const {vmA, engA, engB} = await pair();
+        const target = sprite1(vmA);
+        const blocks = target.blocks._blocks;
+        blocks.local = {id: 'local', opcode: 'looks_show', next: null, parent: null, inputs: {}, fields: {},
+            shadow: false, topLevel: true, x: 10, y: 10};
+        let release;
+        let failed = false;
+        engA.hooks.beforeRepair = () => new Promise((resolve, reject) => {
+            release = () => mode === 'failure' ? reject(new Error('quota')) : resolve();
+        });
+        engA.hooks.onRepairFailure = () => { failed = true; };
+        try {
+            const pending = engA.audit();
+            assert.ok(release);
+            assert.ok(blocks.local, 'still in VM until local commit');
+            if (mode === 'changed') blocks.local.x = 25;
+            if (mode === 'stop') engA.stop();
+            release();
+            await pending;
+            assert.equal(failed, mode === 'failure');
+            assert.equal(!!blocks.local, mode !== 'save');
+        } finally {
+            if (mode !== 'stop') engA.stop();
+            engB.stop();
+        }
+    });
+}
+
 test('adding a sprite during remote application is not discarded', async () => {
     const peers = await pair();
     let entered;
@@ -1461,6 +1491,39 @@ test('concurrent drops into the same next slot keep both parameter shadows attac
         assert.equal(blocks.firstNumber.parent, 'firstMove');
         assert.equal(blocks.secondNumber.parent, 'secondMove');
     }
+});
+
+test('local stack created during remote application survives the remote rebuild', async () => {
+    const p = await pair();
+    const a = sprite1(p.vmA);
+    const b = p.vmB.runtime.getTargetById(a.id);
+    const apply = p.engA.applyBlocks;
+    let inserted = false;
+    p.engA.applyBlocks = function (target, records) {
+        if (!inserted && target.id === a.id && records.peer) {
+            inserted = true;
+            createScript(p.vmA, a, '<block type="looks_show" id="mine" x="20" y="40"><next>' +
+                '<block type="looks_hide" id="child"></block></next></block>');
+            assert.ok(a.blocks.getBlock('child'));
+            createScript(p.vmA, a, '<block type="looks_show" id="discard" x="40" y="80"></block>');
+            a.blocks.blocklyListen({type: 'delete', blockId: 'discard', oldXml: {}}, 'default', a);
+            assert.equal(a.blocks.getBlock('discard'), undefined);
+        }
+        return apply.call(this, target, records);
+    };
+    createScript(p.vmB, b, '<block type="looks_hide" id="peer" x="90" y="40"></block>');
+    await converged(p);
+    assert.ok(inserted);
+    for (const t of [a, b]) {
+        assert.ok(t.blocks.getBlock('peer'));
+        assert.equal(t.blocks.getBlock('mine')?.next, 'child');
+        assert.equal(t.blocks.getBlock('child')?.parent, 'mine');
+        assert.equal(t.blocks.getBlock('discard'), undefined);
+    }
+    assert.ok(p.docB.getMap('targets').get(a.id).get('blocks').has('mine'));
+    assert.equal(p.docB.getMap('targets').get(a.id).get('blocks').has('discard'), false);
+    p.engA.stop();
+    p.engB.stop();
 });
 
 test('local drop during remote application survives the remote rebuild', async () => {
@@ -2136,6 +2199,40 @@ test('flushLocal writes nothing when read-only, and waits for a held pointer', a
     held = false;
     await settle(400);
     assert.ok(q.docA.getMap('targets').get(sprite1(q.vmA).id).get('blocks').get('held-block'), 'written after release');
+});
+
+test('format 3: independent field edits on the same block survive offline and reload', () => {
+    for (const initial of [{A: [0], B: [0]}, {}]) {
+        const a = new Y.Doc();
+        const b = new Y.Doc();
+        a.getMap('meta').set('formatVersion', 3);
+        const ma = a.getMap('blocks');
+        const mb = b.getMap('blocks');
+        const base = {x: {op: 'test', p: null, s: null, f: initial}};
+        writeBlocks(ma, base);
+        Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+        writeBlocks(ma, {x: {...base.x, f: {...initial, A: [1]}}}, base);
+        writeBlocks(mb, {x: {...base.x, f: {...initial, B: [2]}}}, base);
+        const ua = Y.encodeStateAsUpdate(a);
+        const ub = Y.encodeStateAsUpdate(b);
+        Y.applyUpdate(a, ub);
+        Y.applyUpdate(b, ua);
+        const reopened = new Y.Doc();
+        Y.applyUpdate(reopened, Y.encodeStateAsUpdate(b));
+        for (const m of [ma, mb, reopened.getMap('blocks')]) {
+            assert.deepEqual(readBlock(m, 'x').f, {A: [1], B: [2]});
+        }
+    }
+});
+
+test('format 2: writing fields keeps the legacy JSON encoding', () => {
+    const d = new Y.Doc();
+    d.getMap('meta').set('formatVersion', 2);
+    const m = d.getMap('blocks');
+    const base = {x: {op: 'test', p: null, s: null, f: {X: [1]}}};
+    writeBlocks(m, base);
+    writeBlocks(m, {x: {...base.x, f: {X: [2]}}}, base);
+    assert.deepEqual(m.get('x\u0001f'), {X: [2]});
 });
 
 test('one person moves a block while another edits its field: both survive (partwise merge)', async () => {

@@ -1,5 +1,5 @@
 import {
-    flickerGain, spotDirection, rigLightKey, SCENE_DEFAULTS, SCENE_LIGHT_DEFAULTS, SCENE_NS, MATERIAL_NS, MATERIAL_DEFAULTS, PARTICLE_LIGHTS
+    canvasOf, groupWeights, flickerGain, spotDirection, rigLightKey, SCENE_DEFAULTS, SCENE_LIGHT_DEFAULTS, SCENE_NS, MATERIAL_NS, MATERIAL_DEFAULTS, PARTICLE_LIGHTS
 } from './rig.js';
 import {castOf, occludersOf, standsUp} from './occluders.js';
 import {decodeMap} from './normalmap.js';
@@ -776,7 +776,9 @@ export class LightingRuntime {
         if (!p || !Number.isInteger(target?.drawableID)) {
             return;
         }
-        p.setDrawable(target.drawableID, d ? {
+        const groups = d && groupWeights(d.lightGroups);
+        const params = d ? {
+            groups: groups.size ? [...groups].sort(([a], [b]) => a < b ? -1 : 1) : null,
             receive: num(d.receive, 100) / 100,
             relief: num(d.relief, 100) / 100,
             emission: num(d.emission, 0) / 100,
@@ -787,7 +789,14 @@ export class LightingRuntime {
             // 法线贴图的强度并进了立体感：着色器里两个数相乘，这一个恒为 1
             normal: 1,
             flipY: Boolean(d.normalFlipY)
-        } : null);
+        } : null;
+        p.setDrawable(target.drawableID, params);
+        const canvas = canvasOf(target);
+        if (Number.isInteger(canvas)) {
+            // 画布覆盖整个舞台，逐像素接收，不能按角色脚下或画布左上角取光。
+            p.setDrawable(canvas, params && {...params, upright: false, back: true,
+                shadow: params.shadow === 'none' ? 'none' : 'pixel'});
+        }
     }
 
     /* ---------------------------------------------------------------- 停止、读档 */
@@ -1058,6 +1067,7 @@ export class LightingRuntime {
         const add = (d, x, y, size, direction, seed, owner, gain) => {
             out.push({
                 type: d.type === 'spot' ? 'spot' : 'point',
+                group: String(d.lightGroup || '').trim(),
                 x,
                 y,
                 color: hexToRgb(d.color),
@@ -1146,6 +1156,7 @@ export class LightingRuntime {
         };
         put(lights.length);
         for (const l of lights) {
+            put(l.group);
             put(l.shader);
             put(l.shaderParams ? l.shaderParams.join() : '');
             put(l.x);
@@ -1237,6 +1248,7 @@ export class LightingRuntime {
         if (this._preview.light && this._preview.light.on !== false) {
             const d = this._preview.light;
             lights.push({
+                group: String(d.lightGroup || '').trim(),
                 type: d.type === 'spot' ? 'spot' : 'point', x: num(d.x), y: num(d.y), color: hexToRgb(d.color),
                 intensity: num(d.intensity, 140) / 100, radius: num(d.radius, 200), falloff: num(d.falloff, 1), height: num(d.height, 80),
                 halo: num(d.halo, 0) / 100, direction: num(d.direction, 180), angle: num(d.angle, 50), softness: num(d.softness, 12),

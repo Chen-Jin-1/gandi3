@@ -587,3 +587,31 @@ test('#reorderSound', t => {
 
     t.end();
 });
+
+test('克隆碰撞反查表跟随 ID 变化和拖动，鼠标仍能选中', t => {
+    const r = new Runtime();
+    const s = new Sprite(null, r);
+    const a = new RenderedTarget(s, r);
+    const b = new RenderedTarget(s, r);
+    a.drawableID = 1;
+    b.drawableID = 2;
+    s.clones.push(a, b);
+    while (s.clones.length < 100) s.clones.push({drawableID: s.clones.length + 1});
+    r.getSpriteTargetByName = () => a;
+    a.renderer = r.renderer = {
+        nearbyCloneIndices: (id, map) => map.has(2) ? [map.get(2)] : [],
+        isTouchingDrawables: (id, list) => list.includes(2),
+        pick: () => 2
+    };
+    r.getTargetByDrawableId = () => b;
+    t.equal(r.ioDevices.mouse._pickTarget(0, 0), b);
+    t.equal(a.isTouchingSprite('S'), true);
+    b.dragging = true;
+    t.equal(a.isTouchingSprite('S'), false);
+    b.dragging = false;
+    b.drawableID = 200;
+    t.equal(a.isTouchingSprite('S'), false);
+    b.drawableID = 2;
+    t.equal(a.isTouchingSprite('S'), true);
+    t.end();
+});

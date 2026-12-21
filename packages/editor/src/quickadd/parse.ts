@@ -1158,27 +1158,30 @@ export const parseSentence = (
         // eslint-disable-next-line @typescript-eslint/no-use-before-define
         return searchNodes(input, templates, pins);
     }
-    // 单个纯关键词（没有填槽、没有肚子）：把包含该关键词的子串候选也补进「也可以是」，
-    // 避免搜「文字」「如果」时只显示少数短积木而漏掉更长或含前缀的扩展积木（#735）。
-    if (nodes.length === 1 && nodes[0].bodies.length === 0 &&
-        nodes[0].values.size === 0 && nodes[0].blocks.size === 0) {
+    // C 型块为每个分支建一个数组，空数组仍然是关键词查询。解析器也可能
+    // 把关键词的一部分当成参数，所以有值槽时也查，合并时保留已填好的参数。
+    const first = nodes[0];
+    if (nodes.length === 1 && first.bodies.every(body => !body.length) && !first.blocks.size) {
         // eslint-disable-next-line @typescript-eslint/no-use-before-define
-        const extra = searchCandidates(input, templates);
-        if (extra.length) {
-            const seen = new Set(nodes[0].all.map(c => c.template.key));
-            const merged = [...nodes[0].all];
-            for (const c of extra) {
-                if (!seen.has(c.template.key)) {
-                    seen.add(c.template.key);
-                    merged.push(c);
-                    if (merged.length >= MAX_CANDIDATES) {
-                        break;
-                    }
-                }
+        const matches = searchCandidates(input, templates);
+        if (matches.length) {
+            const parsed = new Map(first.all.map(c => [c.template.key, c]));
+            const ranked = new Map<string, Candidate>();
+            // 保留从头读到尾的解析首选，整词匹配排在仅识别出几个字的结果前面。
+            const lead = first.all[0];
+            if (lead.start === 0 && lead.end >= input.trimEnd().length) {
+                ranked.set(lead.template.key, lead);
             }
-            const pinned = pins.get(0);
-            const best = (pinned && merged.find(c => c.template.key === pinned)) || nodes[0];
-            return [{...best, all: merged, bodies: []}];
+            for (const match of matches) {
+                const key = match.template.key;
+                ranked.set(key, parsed.get(key) ?? match);
+            }
+            for (const c of first.all) {
+                ranked.set(c.template.key, c);
+            }
+            const all = [...ranked.values()].slice(0, MAX_CANDIDATES);
+            const best = all.find(c => c.template.key === pins.get(0)) ?? all[0];
+            return [{...best, all, bodies: best.template.statements.map(() => [])}];
         }
     }
     return nodes;
@@ -1190,7 +1193,7 @@ export const parseSentence = (
  * 句子解析要求从积木的**头一个字**起对，而且只对上一个字不算数（免得「的」冒出满屏候选），
  * 所以打一个出现在积木中间的字（「帧」「运行」）永远是「没认出来」。这里放宽成子串：
  * 原文、全拼、首字母都行，开头对上的、占得多的排前面。整句解析零结果时直接用它；
- * 单个纯关键词查询时也会把它的结果补在句子解析候选后面（#735）。
+ * 单块查询时与语句解析结果按模板合并（#735）。
  */
 const searchCandidates = (input: string, templates: Template[]): Candidate[] => {
     const query = input.replace(/\s+/g, '');

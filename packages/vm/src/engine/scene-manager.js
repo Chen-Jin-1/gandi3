@@ -1266,6 +1266,7 @@ class SceneManager {
     _stopScene (scene, exit) {
         const runtime = this.runtime;
         const targets = this._targetsOf(scene);
+        if (runtime.gameUI) runtime.gameUI.resetStage(targets.find(target => target.isStage));
         const looks = runtime.ext_scratch3_looks;
         const clones = [];
         targets.forEach(t => {
@@ -1418,6 +1419,7 @@ class SceneManager {
         const target = thread && thread.target;
         const sceneId = target && target.sceneId;
         if (!sceneId || sceneId === SHARED_SCENE_ID) return false;
+        if (thread.hatParam && thread.hatParam.gandiUI && this.runtime.gameUI && this.runtime.gameUI.paused.has(sceneId)) return false;
         return this._pausedIds.has(sceneId);
     }
 

@@ -70,6 +70,9 @@ class Sequencer {
          * @type {!Timer}
          */
         this.timer = new ScaledTimer();
+        this.batchedSteps = 0;
+        this._sleepUntil = -Infinity;
+        this._sleepList = null;
 
         /**
          * Reference to the runtime owning this sequencer.
@@ -171,6 +174,7 @@ class Sequencer {
         let ranFirstTick = false;
         // 这一步轮了几遍，给舞台性能仪表（frame-meter.js）
         let passes = 0;
+        this.batchedSteps = 0;
         const doneThreads = [];
         // 顺手收这一帧可能要发光的线程，见 Runtime._glowCandidates。只在第一遍收（后几遍是同一批线程）。
         // 编辑目标和工作区开着的角色先换成对象放进一个小数组，逐条线程只比指针，不碰角色对象本身。
@@ -212,7 +216,15 @@ class Sequencer {
             // 「做完了没有」先看 status：编译过的线程栈里永远只有顶上那一块，做完时 retireThread 一定把
             // status 置成 DONE，所以不用去读它的 stack 数组 —— 一万条线程每轮各多碰一个数组看得出来。
             const threads = this.runtime.threads;
-            for (let i = 0; i < threads.length; i++) {
+            // 全表都在等同一时钟时只需维护最近的唤醒时间；启停脚本、重启和压缩都使它失效。
+            const sameClock = !scenes || (!scenes.pausedClock && !scenes.pausedSceneIds());
+            const canSleep = threads.length >= 16 && sameClock && !collectGlow && !this.pausedClickOnly &&
+                !dbg.holding && !probe.level && runtime.profiler === null;
+            const skip = canSleep && this._sleepList === threads && this._sleepLength === threads.length &&
+                this._sleepVersion === runtime._threadsVersion && runtime.currentMSecs < this._sleepUntil;
+            let waiting = 0;
+            let deadline = Infinity;
+            for (let i = skip ? threads.length : 0; i < threads.length; i++) {
                 const activeThread = this.activeThread = threads[i];
                 if (collectGlow && !ranFirstTick) {
                     const tg = activeThread.target;
@@ -251,6 +263,51 @@ class Sequencer {
                 if (dbg.holding && activeThread !== dbg.freeThread) {
                     activeThread.warpTimer = null;
                     continue;
+                }
+                // 同一轮场景时钟固定。正数等待只在到期后恢复，保留零秒等待的让步行为。
+                if (activeThread.sleepDuration > 0 && activeThread.timer &&
+                    runtime.currentMSecsFor(activeThread) - activeThread.timer.startTime < activeThread.sleepDuration) {
+                    if (canSleep && activeThread.status === Thread.STATUS_RUNNING && !activeThread.isKilled) {
+                        waiting++;
+                        deadline = Math.min(deadline, activeThread.timer.startTime + activeThread.sleepDuration);
+                    }
+                    activeThread.warpTimer = null;
+                    continue;
+                }
+                const entry = activeThread.loopBody || activeThread.generator;
+                const kernel = entry && entry.batch;
+                if (kernel && !dbg.holding && !this.pausedClickOnly && !probe.level &&
+                    runtime.profiler === null && (!scenes || !scenes.pausedSceneIds()) &&
+                    this.stepThread === Sequencer.prototype.stepThread) {
+                    let end = i;
+                    if (kernel.begin) kernel.begin();
+                    while (end < threads.length) {
+                        const t = threads[end];
+                        const fn = t.loopBody || t.generator;
+                        if (!fn || fn.batch !== kernel || t.status !== Thread.STATUS_RUNNING ||
+                            !t.isCompiled || t.isKilled || t.warpOverruns || t.warpTimer || t.executing ||
+                            (kernel.accept && !kernel.accept(t, fn.slots, runtime))) break;
+                        end++;
+                    }
+                    if (end - i >= 4) {
+                        if (batch.length) this._settleBatch(lastRaw);
+                        if (collectGlow && !ranFirstTick) {
+                            for (let j = i + 1; j < end; j++) {
+                                if (glowTargets.includes(threads[j].target)) glow.threads.push(threads[j]);
+                            }
+                        }
+                        kernel.run(threads, i, end);
+                        lastRaw = this.timer.rawElapsed();
+                        this.batchedSteps += end - i;
+                        if (kernel.once) {
+                            for (let j = i; j < end; j++) this.retireThread(threads[j]);
+                            stoppedThread = true;
+                        } else {
+                            numActiveThreads += end - i;
+                        }
+                        i = end - 1;
+                        continue;
+                    }
                 }
                 if (activeThread.status === Thread.STATUS_YIELD_TICK &&
                     !ranFirstTick) {
@@ -321,7 +378,7 @@ class Sequencer {
                         }
                     }
                 }
-                if (activeThread.status === Thread.STATUS_RUNNING) {
+                if (activeThread.status === Thread.STATUS_RUNNING && !(activeThread.sleepDuration > 0)) {
                     numActiveThreads++;
                 }
                 // Check if the thread completed while it just stepped to make
@@ -330,6 +387,16 @@ class Sequencer {
                     (!activeThread.isCompiled && activeThread.stack.length === 0)) {
                     // Finished with this thread.
                     stoppedThread = true;
+                }
+            }
+            if (!skip) {
+                if (canSleep && waiting === threads.length && !stoppedThread) {
+                    this._sleepUntil = Math.floor(deadline);
+                    this._sleepList = threads;
+                    this._sleepLength = threads.length;
+                    this._sleepVersion = runtime._threadsVersion;
+                } else {
+                    this._sleepList = null;
                 }
             }
             if (batch.length > 0) this._settleBatch(lastRaw);
@@ -662,8 +729,10 @@ class Sequencer {
      * @param {!Thread} thread Thread object to retire.
      */
     retireThread (thread) {
-        thread.stack = [];
-        thread.stackFrame = [];
+        this._sleepList = null;
+        // 编译线程只用首帧，清空现有栈即可，归还帧要等当前调用真正退出。
+        if (thread.isCompiled) thread.stack.length = 0;
+        else thread.stack = [];
         thread.requestScriptGlowInFrame = false;
         thread.status = Thread.STATUS_DONE;
         if (thread.isCompiled) {

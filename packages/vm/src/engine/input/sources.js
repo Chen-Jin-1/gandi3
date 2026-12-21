@@ -4,7 +4,7 @@
  * 来源是 `设备:名字` 的字符串，上线后只加不改（存在作品和玩家的键位存档里）：
  * - `key:a` `key:1` `key:space` `key:up` `key:shift` …… 按物理位置（KeyboardEvent.code）记，
  *   不受输入法、大小写、Shift 影响。
- * - `mouse:left` `mouse:middle` `mouse:right` `mouse:wheelUp` `mouse:wheelDown`
+ * - `mouse:left` `mouse:middle` `mouse:right` `mouse:back` `mouse:forward` `mouse:wheelUp` `mouse:wheelDown`
  * - `pad:south` `pad:east` …… 手柄按位置记（标准布局）。`pad:lt` `pad:rt` 是扳机（按推了多少给力度）。
  * - `pad:leftStick.up` `pad:rightStick.left` …… 摇杆的一个方向（后缀 `.up` `.down` `.left` `.right`）。
  *   整根摇杆 `pad:leftStick` 也还认（力度是推了多远），面板不再录它。
@@ -88,7 +88,8 @@ const keySourceOf = function (data) {
 };
 
 /** 鼠标按钮号 → 来源。 */
-const mouseSourceOf = button => (button === 1 ? 'mouse:middle' : (button === 2 ? 'mouse:right' : 'mouse:left'));
+const MOUSE_BUTTONS = ['mouse:left', 'mouse:middle', 'mouse:right', 'mouse:back', 'mouse:forward'];
+const mouseSourceOf = button => MOUSE_BUTTONS[button] || '';
 
 /**
  * 来源属于哪一列设备。
@@ -237,8 +238,10 @@ const KEY_LABELS = {
         up: '↑', down: '↓', left: '←', right: '→', shift: 'Shift', control: 'Ctrl', alt: 'Alt', meta: 'Win'}
 };
 const MOUSE_LABELS = {
-    zh: {left: '鼠标左键', middle: '鼠标中键', right: '鼠标右键', wheelUp: '滚轮上', wheelDown: '滚轮下'},
-    en: {left: 'Left click', middle: 'Middle click', right: 'Right click', wheelUp: 'Wheel up', wheelDown: 'Wheel down'}
+    zh: {left: '鼠标左键', middle: '鼠标中键', right: '鼠标右键',
+        back: '鼠标侧键 4（后退）', forward: '鼠标侧键 5（前进）', wheelUp: '滚轮上', wheelDown: '滚轮下'},
+    en: {left: 'Left click', middle: 'Middle click', right: 'Right click',
+        back: 'Mouse 4 (Back)', forward: 'Mouse 5 (Forward)', wheelUp: 'Wheel up', wheelDown: 'Wheel down'}
 };
 /** 手柄按钮的字：[Xbox, PlayStation, Switch]。 */
 const PAD_LABELS = {

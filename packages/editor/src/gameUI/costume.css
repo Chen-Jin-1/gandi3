@@ -1,0 +1,219 @@
+.p2-mode-tabs {
+    display: flex;
+    flex: 1;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--g-page);
+}
+.p2-mode-tabs button {
+    color: var(--g-text-dim);
+    font: inherit;
+    flex: 1;
+    cursor: pointer;
+    border: none;
+    border-radius: 6px;
+    padding: 5px 2px;
+    background: transparent;
+}
+.p2-mode-tabs button:hover { color: var(--g-text); }
+.p2-mode-tabs button[aria-pressed=true] {
+    color: var(--g-text);
+    background: color-mix(in srgb, var(--g-text) 13%, var(--g-page));
+    box-shadow: 0 1px 3px #0002;
+}
+.p2-preview-toggle[aria-pressed=true] { color: var(--g-accent); }
+.p2-ui-controls {
+    --ui-tint: color-mix(in srgb, var(--g-accent) 12%, transparent);
+    --ui-surface: color-mix(in srgb, var(--g-text) 5%, transparent);
+    padding: 10px 11px;
+    font-size: 12px;
+    color: var(--g-text);
+    container-type: inline-size;
+}
+.p2-ui-controls * { box-sizing: border-box; }
+.p2-ui-controls :is(button, input, select, textarea):not(:where(.p2-field *)) {
+    color: inherit;
+    background: var(--g-page);
+    border: 1px solid var(--p2-hairline);
+    border-radius: 6px;
+    font: inherit;
+    min-width: 0;
+    min-height: 27px;
+    padding: 4px 6px;
+}
+.p2-ui-controls :is(button, select, input[type=checkbox], summary) { cursor: pointer; }
+.p2-ui-controls :is(button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--g-accent);
+    outline-offset: 1px;
+}
+.p2-ui-controls .p2-field { margin: 6px 0; }
+.p2-ui-controls .p2-field.has-slider .p2-field-label { flex: 0 0 auto; }
+.p2-ui-controls button:not(:where(.p2-field *)) {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    line-height: 1.4;
+    background: var(--ui-surface);
+}
+.p2-ui-controls button + button { margin-top: 5px; }
+.p2-ui-controls button svg { flex: none; }
+.p2-ui-controls button:disabled { opacity: .5; cursor: default; }
+.p2-ui-controls button:not(:disabled):not(:where(.p2-field *)):hover,
+.p2-ui-controls button[aria-pressed=true],
+.p2-ui-controls button[aria-expanded=true] {
+    background: var(--ui-tint);
+    border-color: color-mix(in srgb, var(--g-accent) 55%, transparent);
+    color: var(--g-accent);
+}
+.p2-ui-start { border-bottom: 1px solid var(--p2-hairline); }
+.p2-ui-controls .p2-ui-row { display: flex; gap: 6px; }
+.p2-ui-controls .p2-ui-row button { margin: 0; min-height: 30px; }
+.p2-ui-controls .p2-ui-row button:last-child { width: 32px; flex: none; }
+.p2-ui-controls .p2-ui-accent { background: var(--g-accent); color: var(--g-on-accent); font-weight: 550; }
+.p2-ui-controls .p2-ui-action { margin: 8px 0 4px; }
+.p2-ui-controls .p2-fit-hint { background: var(--ui-tint); padding: 3px 8px 8px; border-radius: 7px; }
+.p2-ui-controls .p2-fit-hint p { color: inherit; }
+.p2-preview-page select { color: var(--g-accent); }
+.p2-ui-controls .p2-ui-quiet { color: var(--g-text-dim); border: none; background: transparent; }
+.p2-ui-controls .p2-ui-quiet:hover:not(:disabled) { color: var(--g-danger, #ea886f); background: var(--ui-surface); }
+.p2-ui-controls fieldset { padding: 0; margin: 0; border: none; min-width: 0; }
+.p2-ui-controls label {
+    display: grid;
+    grid-template-columns: minmax(56px, 36%) 1fr;
+    align-items: center;
+    margin: 7px 0;
+    gap: 4px;
+    line-height: 1.4;
+}
+.p2-ui-controls label:has(> input[type=checkbox]) { grid-template-columns: 1fr min-content; cursor: pointer; }
+.p2-ui-controls label > :is(input:not([type=checkbox]), select) { width: 100%; }
+.p2-ui-controls input[type=checkbox] {
+    appearance: none;
+    height: 16px;
+    min-height: 16px;
+    width: 28px;
+    border: 0;
+    padding: 2px;
+    margin: 1px;
+    border-radius: 30px;
+    background: color-mix(in srgb, var(--g-text) 26%, transparent);
+}
+.p2-ui-controls input[type=checkbox]::before {
+    content: '';
+    display: block;
+    width: 12px;
+    height: 12px;
+    background: #fff;
+    box-shadow: 0 1px 2px #0002;
+    border-radius: 50%;
+}
+.p2-ui-controls input[type=checkbox]:checked { background: var(--g-accent); }
+.p2-ui-controls input[type=checkbox]:checked::before { transform: translateX(12px); }
+.p2-ui-controls p { color: var(--g-text-dim); line-height: 1.55; margin: 8px 0; }
+.p2-ui-controls .p2-binding-error {
+    color: var(--g-danger, #e68a52);
+    background: var(--ui-surface);
+    border-radius: 6px;
+    padding: 6px 8px;
+    max-height: 86px;
+    overflow: auto;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+.p2-ui-controls .p2-ui-settings { border-bottom: 1px solid var(--p2-hairline); padding: 3px 0 8px; }
+.p2-layer-head, .p2-scope-info {
+    margin: 11px 0 5px;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    color: var(--g-text-dim);
+}
+.p2-ui-controls .p2-layer-head input {
+    flex: 1;
+    color: var(--g-text);
+    font-weight: 600;
+    border-color: transparent;
+    background: transparent;
+    padding: 4px;
+}
+.p2-ui-controls .p2-layer-head input:is(:hover, :focus) { background: var(--g-page); }
+.p2-ui-controls .p2-control-grid, .p2-ui-controls .p2-layout-picker {
+    margin: 8px 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+}
+.p2-ui-controls .p2-control-grid button { margin: 0; padding: 10px 2px 7px; flex-direction: column; font-size: 11px; }
+.p2-ui-controls .p2-control-grid svg { color: var(--g-accent); }
+.p2-ui-controls .p2-layout-picker { grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
+.p2-ui-controls .p2-layout-picker button { padding: 3px; margin: 0; }
+.p2-ui-controls summary { padding: 6px 0; }
+.p2-ui-controls .p2-section { border-top: 1px solid var(--p2-hairline); }
+.p2-ui-controls .p2-section:first-of-type { margin-top: 10px; }
+.p2-ui-controls .p2-section[open] { padding-bottom: 8px; }
+.p2-ui-controls .p2-section > summary {
+    list-style: none;
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+    font-weight: 550;
+    gap: 7px;
+}
+.p2-section > summary::-webkit-details-marker { display: none; }
+.p2-section > summary::after {
+    content: '';
+    margin-left: auto;
+    margin-right: 4px;
+    width: 5px;
+    height: 5px;
+    transform: rotate(-45deg);
+    border: solid var(--g-text-dim);
+    border-width: 0 1.4px 1.4px 0;
+}
+.p2-section[open] > summary::after { transform: rotate(45deg); }
+.p2-section > summary svg { color: var(--g-text-dim); }
+.p2-section[open] > summary svg, .p2-section > summary:hover { color: var(--g-accent); }
+.p2-section > summary small {
+    color: var(--g-text-dim);
+    background: var(--ui-surface);
+    font-size: 11px;
+    font-weight: 400;
+    padding: 2px 6px;
+    border-radius: 5px;
+    max-width: 41%;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+.p2-data .p2-repeat { background: var(--ui-surface); border-radius: 8px; padding: 1px 8px 5px; margin: 6px -4px; }
+.p2-ui-controls .p2-hint-line summary { color: var(--g-text-dim); font-size: 11px; padding: 2px 0 6px; }
+.p2-bind-pair { display: grid; grid-template-columns: 1fr 1.5fr 20px; gap: 4px; align-items: center; margin: 6px 0; }
+.p2-bind-pair > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p2-bind-pair button { padding: 0; border: none; background: transparent; color: var(--g-text-dim); }
+.p2-data .p2-ui-suggest { color: var(--g-accent); background: var(--ui-tint); }
+.p2-data .p2-bind-add, .p2-data textarea { width: 100%; margin: 6px 0 2px; }
+.p2-data textarea { resize: vertical; }
+.p2-path { position: relative; min-width: 0; }
+.p2-path input { width: 100%; }
+.p2-path:has(.p2-pick) input { padding-right: 20px; }
+.p2-pick {
+    position: absolute;
+    right: 1px;
+    top: 1px;
+    bottom: 1px;
+    width: 20px;
+    display: grid;
+    place-items: center;
+    border-radius: 5px;
+    color: var(--g-text-dim);
+}
+.p2-pick:hover { color: var(--g-text); background: var(--ui-tint); }
+.p2-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.p2-pick:focus-within { outline: 1px solid var(--g-accent); }
+@container (max-width: 195px) {
+    .p2-ui-controls label { font-size: 11px; }
+    .p2-bind-pair, .p2-ui-controls .p2-control-grid button { font-size: 11px; }
+}

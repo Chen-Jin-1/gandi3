@@ -29,6 +29,7 @@ export interface Sound {
 }
 
 export interface TextField {
+    selection?: {start: number; end: number; backwards: boolean; revision: number};
     token: number;
     multiline: boolean;
     value: string;
@@ -60,7 +61,7 @@ export type Command =
     | {type: 'scroll'; token: number; first: number}
     | {type: 'answer'; token: number; value: string}
     | {type: 'edit'; token: number; value: string; focused: boolean; start: number; end: number;
-        event: string; code?: string}
+        event: string; code?: string; composing?: boolean; revision?: number}
     | {type: 'resize'; width: number; height: number; dpr: number}
     | {type: 'visibility'; hidden: boolean}
     | {type: 'username'; username: string}
@@ -81,6 +82,7 @@ export type Update =
     | AudioMessage
     | {type: 'extension'; id: string; port: MessagePort}
     | {type: 'mediaFrame'; port: MessagePort}
+    | {type: 'domFrame'; id: string; port: MessagePort}
     | {type: 'capture'; device: 'camera' | 'microphone' | 'disableCamera' | 'received' | 'stop'}
     | {type: 'ready'; width: number; height: number; keys: Array<string | number>; config: Record<string, unknown>}
     | {type: 'size'; width: number; height: number}

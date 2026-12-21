@@ -580,16 +580,20 @@ const isIsotropic = (sx, sy) => Math.abs(Math.abs(sx) - Math.abs(sy)) < ISO_EPS;
  * 和 gandi-engine `fx-core/src/host.js` 的 `scaleOf` 同一套语义（`size2d` 不可用时
  * 退回 `size`）—— 两边算出来的位置必须分毫不差，不然碰撞体和舞台上画的框对不上。
  * @param {object} target RenderedTarget。
+ * @param {Array<number>} [out] 批量更新时复用。
  * @returns {Array<number>} [sx, sy]。
  */
-const scaleOf = target => {
+const scaleOf = (target, out = [0, 0]) => {
     const two = target && target.size2d;
     if (Array.isArray(two) && two.length === 2 &&
         Number.isFinite(two[0]) && Number.isFinite(two[1]) && (two[0] || two[1])) {
-        return [two[0] / 100, two[1] / 100];
+        out[0] = two[0] / 100;
+        out[1] = two[1] / 100;
+        return out;
     }
     const one = (target && typeof target.size === 'number' ? target.size : 100) / 100;
-    return [one, one];
+    out[0] = out[1] = one;
+    return out;
 };
 
 /**

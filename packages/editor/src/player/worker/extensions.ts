@@ -2,6 +2,7 @@ import type {PlayerHandle} from '../types';
 import {installCompileProfiles} from '@/vm/compileProfiles';
 import {installQuestionCarrier} from '@/vm/question';
 import {loadCatalog} from './catalog';
+import {domExtensions, installDomExtension} from './domExtension';
 import {extensionRuntime} from './extensionRuntime';
 import type {Send} from './protocol';
 
@@ -37,7 +38,7 @@ export const installReleaseExtensions = (vm: PlayerHandle['vm'], canvas: Offscre
     };
     return async (ids: string[]): Promise<void> => {
         const requested = ids.filter(id => !manager.isExtensionLoaded(id));
-        const external = requested.filter(id => !manager.isBuiltinExtension(id) && !engines.has(id));
+        const external = requested.filter(id => !manager.isBuiltinExtension(id) && !engines.has(id) && !domExtensions.has(id));
         const catalog = external.length ? await loadCatalog(external.includes('GandiMedia')) : undefined;
         const unknown = external.filter(id => !catalog?.entries.has(id));
         if (unknown.length) throw new Error('Unknown release extension: ' + unknown.join(', '));
@@ -48,6 +49,11 @@ export const installReleaseExtensions = (vm: PlayerHandle['vm'], canvas: Offscre
         for (const id of requested) {
             if (manager.isBuiltinExtension(id)) {
                 manager.loadExtensionIdSync(id);
+                continue;
+            }
+            const dom = domExtensions.get(id);
+            if (dom) {
+                await installDomExtension(vm, id, dom, send);
                 continue;
             }
             const engine = engines.get(id);

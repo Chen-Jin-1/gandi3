@@ -115,7 +115,7 @@ import ScenesPanel from '@/scenes/ScenesPanel';
 import SceneSwitcher from '@/scenes/SceneSwitcher';
 import SaveStatus from '@/ui/SaveStatus';
 import ProjectStats from '@/ui/ProjectStats';
-import {AppBar, BarRight} from '@/ui/AppBar';
+import {AppBar, BarRight, useWindowPin} from '@/ui/AppBar';
 import {onOpenSettings, type SettingsSection} from '@/ui/openSettings';
 import './theme.css';
 // 输入系统：作品装好后告诉 VM 玩家键位存在本机哪个 key
@@ -263,7 +263,9 @@ const App: React.FC = () => {
     const {scenes} = useScenes();
     // 粒子编辑器页签的标题带上正在编辑的资源名：「粒子 · 篝火」
     const particleName = findAsset(useParticles(), useCurrentParticleAsset())?.name ?? null;
-    const {locale} = useSettings();
+    const {locale, desktopSeparateTitleBar} = useSettings();
+    const separateTitleBar = desktopSeparateTitleBar && Boolean(clientBridge()?.windowControls);
+    const windowPin = useWindowPin(separateTitleBar);
     // Which sprite the shared palette is serving, so its tab can say so.
     const paletteFocusId = useSyncExternalStore(onPaletteFocusChanged, focusedTarget);
     // The panels a sprite offers depend on its files, so a file made, renamed
@@ -805,6 +807,28 @@ const App: React.FC = () => {
         paletteFocusId, filesVersion, currentFileVersion, particleName, gandiFiles, followView,
         imageSource, audioSource]);
 
+    const projectTitle = (
+        <div
+            className={`app-title${!separateTitleBar && clientBridge()?.saveDocument ? ' has-save' : ''}`}
+            style={{'--title-w': `${titleWidth}px`} as React.CSSProperties}
+        >
+            {/* 这个作品有多大：鼠标停在作品名上展开。见 ui/ProjectStats.tsx。 */}
+            <ProjectStats>
+                <input
+                    className="app-title-input"
+                    value={title}
+                    aria-label={i18nT('作品名字')}
+                    onChange={e => {
+                        setTitle(e.target.value);
+                        dirty.bump();
+                    }}
+                />
+            </ProjectStats>
+            {!separateTitleBar && clientBridge()?.saveDocument ? <SaveStatus tracker={dirty} onSave={saveToHost} /> : null}
+            <TitleResizeHandle width={titleWidth} onChange={setTitleWidth} />
+        </div>
+    );
+
     return (
         <DockProvider
             panels={panels}
@@ -843,7 +867,14 @@ const App: React.FC = () => {
                 />
             ) : null}
             <div className="app-shell">
-                <AppBar>
+                {separateTitleBar ? (
+                    <header className="desktop-titlebar">
+                        {projectTitle}
+                        {clientBridge()?.saveDocument ? <SaveStatus tracker={dirty} onSave={saveToHost} showLabel /> : null}
+                        {windowPin}
+                    </header>
+                ) : null}
+                <AppBar separateTitleBar={separateTitleBar}>
                     {/* 左区：品牌 · 文件菜单 · 作品名 */}
                     <div className="app-bar-left">
                         <button
@@ -977,27 +1008,7 @@ const App: React.FC = () => {
                             }
                         }}
                     />
-                        <div
-                            className={`app-title${clientBridge()?.saveDocument ? ' has-save' : ''}`}
-                            style={{'--title-w': `${titleWidth}px`} as React.CSSProperties}
-                        >
-                            {/* 这个作品有多大：鼠标停在作品名上展开。见 ui/ProjectStats.tsx。 */}
-                            <ProjectStats>
-                                <input
-                                    className="app-title-input"
-                                    value={title}
-                                    aria-label={i18nT('作品名字')}
-                                    onChange={e => {
-                                        setTitle(e.target.value);
-                                        dirty.bump();
-                                    }}
-                                />
-                            </ProjectStats>
-                            {/* 存到宿主了没有，嵌在作品名框的右端：已保存 / 保存中 / 未保存（点一下保存）。
-                                网页版没有这一项。 */}
-                            {clientBridge()?.saveDocument ? <SaveStatus tracker={dirty} onSave={saveToHost} /> : null}
-                            <TitleResizeHandle width={titleWidth} onChange={setTitleWidth} />
-                        </div>
+                        {separateTitleBar ? null : projectTitle}
                         {/* 现在在作品的哪一幕；点开能直接切。 */}
                         <SceneSwitcher />
                         {/* 作品相关的排成一条，发布收尾；整条顶栏只有它铺强调色。 */}
@@ -1023,6 +1034,7 @@ const App: React.FC = () => {
 
                     {/* 右区：全局动作 · 布局 · 状态 */}
                     <BarRight>
+                        {separateTitleBar ? null : windowPin}
                         {/* CLI 的状态排在协作前面：它说的是「现在谁在改这个作品」，和协作那组挨着 */}
                         <LocalMcpStatus />
                                                 {collabOffered ? (
