@@ -1,5 +1,3 @@
-import VM from '@gandi3/vm';
-export { VM };
-
-import RenderWebGL from '@gandi3/render';
-export { RenderWebGL };
+import VM from '../packages/vm/src/index.js';
+import RenderWebGL from '../packages/render/src/index.js';
+export { VM, RenderWebGL };
