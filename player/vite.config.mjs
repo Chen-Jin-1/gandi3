@@ -1,19 +1,19 @@
-import { defineConfig } from 'vite';
+// player/vite.config.mjs
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 
-export default defineConfig({
-  root: __dirname,                      // root 就是 player/
+export default {
+  root: repoRoot,
   build: {
     lib: {
-      entry: path.resolve(__dirname, 'main.js'),   // 绝对路径
+      entry: path.resolve(repoRoot, 'player/main.js'),
       formats: ['es'],
       fileName: () => 'gandi3-player.js',
     },
-    outDir: path.resolve(__dirname, 'dist'),
+    outDir: path.resolve(repoRoot, 'player/dist'),
     emptyOutDir: true,
     target: 'es2020',
     minify: false,
@@ -22,7 +22,6 @@ export default defineConfig({
     alias: {
       '@gandi3/vm': path.resolve(repoRoot, 'packages/vm/src'),
       '@gandi3/render': path.resolve(repoRoot, 'packages/render/src'),
-      '@gandi3/fx': path.resolve(repoRoot, 'packages/fx/src'),
     },
   },
-});
+};
