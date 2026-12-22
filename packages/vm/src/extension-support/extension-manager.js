@@ -598,7 +598,7 @@ class ExtensionManager {
     createExtensionWorker () {
         if (this.workerMode === 'worker') {
             // eslint-disable-next-line max-len
-            const ExtensionWorker = require('worker-loader?inline=true!./extension-worker');
+            const ExtensionWorker = require('worker-loader?inline=no-fallback!./extension-worker');
             return Promise.resolve(new ExtensionWorker());
         } else if (this.workerMode === 'iframe') {
             return import(
