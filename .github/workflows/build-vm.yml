@@ -20,9 +20,10 @@ jobs:
 
       - name: Build fx (if needed by vm/render)
         run: pnpm --filter @gandi3/fx build
-
+        
       - name: Build player bundle
-        run: pnpm exec vite build --config player/vite.config.ts
+        working-directory: packages/editor
+        run: pnpm exec vite build --config ../../player/vite.config.ts
 
       - uses: actions/upload-artifact@v4
         with:
