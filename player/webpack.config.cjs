@@ -47,6 +47,24 @@ module.exports = {
         test: /extension-worker(\.js)?$/,
         type: 'asset/source',
       },
+      // 音频 / 图片 → 输出文件，返回 URL
+    {
+      test: /\.(mp3|wav|ogg|png|jpg|jpeg|gif|svg|webp)$/,
+      type: 'asset/resource',
+    },
+    // 字体 → base64 内联（scratch-render 期望 base64-loader 返回字符串）
+    {
+      test: /\.(ttf|otf|woff2?)$/,
+      type: 'asset/inline',
+      generator: {
+        dataUrl: (content) => content.toString('base64'),
+      },
+    },
+    // 着色器文本 → raw-loader 字符串
+    {
+      test: /\.(vert|frag|glsl)$/,
+      type: 'asset/source',
+    },
     ],
   },
   plugins: [],
