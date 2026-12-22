@@ -22,10 +22,5 @@ jobs:
         run: pnpm --filter @gandi3/fx build
         
       - name: Build player bundle
-        run: |
-          cd packages/editor
-          pnpm exec vite build --config "$GITHUB_WORKSPACE/player/vite.config.mjs"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gandi3-player-bundle
-          path: player/dist/
+        working-directory: packages/editor
+        run: pnpm exec vite build --config "$GITHUB_WORKSPACE/player/vite.config.mjs"
