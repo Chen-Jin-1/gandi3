@@ -22,7 +22,8 @@ jobs:
         run: pnpm --filter @gandi3/fx build
         
       - name: Build player bundle
-        run: pnpm exec vite build --config player/vite.config.mjs
+        working-directory: packages/editor
+        run: pnpm exec vite build --config "$(pwd)/../../player/vite.config.mjs"
         
       - uses: actions/upload-artifact@v4
         with:
