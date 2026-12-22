@@ -18,9 +18,10 @@ jobs:
 
       - run: pnpm install
 
-      - run: pnpm --filter @gandi3/vm build
+      - name: Build player bundle
+        run: pnpm --filter @gandi3/fx build && pnpm exec vite build --config player/vite.config.ts
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gandi3-vm-dist
-          path: packages/vm/dist/
+          name: gandi3-player-bundle
+          path: player/dist/
