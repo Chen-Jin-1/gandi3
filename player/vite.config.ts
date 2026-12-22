@@ -1,7 +1,12 @@
 import { defineConfig } from 'vite';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..');
 
 export default defineConfig({
+  root: repoRoot,
   build: {
     lib: {
       entry: path.resolve(__dirname, 'main.js'),
@@ -12,19 +17,11 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2020',
     minify: false,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules')) return 'vendor';
-        },
-      },
-    },
   },
   resolve: {
     alias: {
-      // 兜底：如果 VM 源码内部还用 @gandi3/vm 自引用，映射到源码
-      '@gandi3/vm': path.resolve(__dirname, '../packages/vm/src'),
-      '@gandi3/render': path.resolve(__dirname, '../packages/render/src'),
+      '@gandi3/vm': path.resolve(repoRoot, 'packages/vm/src'),
+      '@gandi3/render': path.resolve(repoRoot, 'packages/render/src'),
     },
   },
 });
