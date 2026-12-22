@@ -6,10 +6,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 
 export default defineConfig({
-  root: repoRoot,
+  root: __dirname,                      // root 就是 player/
   build: {
     lib: {
-      entry: path.resolve(__dirname, 'main.js'),
+      entry: path.resolve(__dirname, 'main.js'),   // 绝对路径
       formats: ['es'],
       fileName: () => 'gandi3-player.js',
     },
@@ -22,6 +22,7 @@ export default defineConfig({
     alias: {
       '@gandi3/vm': path.resolve(repoRoot, 'packages/vm/src'),
       '@gandi3/render': path.resolve(repoRoot, 'packages/render/src'),
+      '@gandi3/fx': path.resolve(repoRoot, 'packages/fx/src'),
     },
   },
 });
