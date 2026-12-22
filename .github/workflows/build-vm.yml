@@ -16,7 +16,7 @@ jobs:
           node-version: 20
           cache: 'pnpm'
 
-      - run: pnpm install
+      - run: pnpm install --no-frozen-lockfile
 
       - name: Build fx
         run: pnpm --filter @gandi3/fx build
