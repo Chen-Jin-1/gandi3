@@ -4,16 +4,27 @@ import path from 'node:path';
 export default defineConfig({
   build: {
     lib: {
-      entry: path.resolve(__dirname, 'main.ts'),
+      entry: path.resolve(__dirname, 'main.js'),
       formats: ['es'],
-      fileName: () => 'gandi3-player-bundle.js',
+      fileName: () => 'gandi3-player.js',
     },
+    outDir: path.resolve(__dirname, 'dist'),
+    emptyOutDir: true,
+    target: 'es2020',
+    minify: false,
     rollupOptions: {
       output: {
-        inlineDynamicImports: false,
+        manualChunks(id) {
+          if (id.includes('node_modules')) return 'vendor';
+        },
       },
     },
-    target: 'es2020',
-    minify: false, // 先不压缩，方便调试；稳定后可开
+  },
+  resolve: {
+    alias: {
+      // 兜底：如果 VM 源码内部还用 @gandi3/vm 自引用，映射到源码
+      '@gandi3/vm': path.resolve(__dirname, '../packages/vm/src'),
+      '@gandi3/render': path.resolve(__dirname, '../packages/render/src'),
+    },
   },
 });
