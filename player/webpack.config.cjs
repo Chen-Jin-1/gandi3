@@ -30,7 +30,7 @@ module.exports = {
     },
   },
   module: {
-    rules: {
+    rules: [
       // 字体 → base64 字符串（对应 base64-loader）
       {
         test: /\.(ttf|otf|woff2?)$/,
