@@ -30,12 +30,7 @@ module.exports = {
     },
   },
   module: {
-    rules: [
-      // raw-loader：.vert/.frag/.txt 等当字符串
-      {
-        test: /\.(vert|frag|glsl|txt)$/,
-        type: 'asset/source',
-      },
+    rules: {
       // 字体 → base64 字符串（对应 base64-loader）
       {
         test: /\.(ttf|otf|woff2?)$/,
