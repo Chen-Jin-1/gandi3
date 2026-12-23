@@ -68,4 +68,9 @@ module.exports = {
   },
   performance: { hints: false },
   stats: 'errors-warnings',
+  resolveLoader: {
+  alias: {
+    'raw-loader': path.resolve(__dirname, 'simple-raw-loader.cjs'),
+  },
+},
 };
