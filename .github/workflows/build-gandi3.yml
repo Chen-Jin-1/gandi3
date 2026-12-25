@@ -1,0 +1,41 @@
+name: Build Gandi 3 Full
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Build fx
+        run: pnpm --filter @gandi3/fx build
+
+      - name: Build editor
+        run: pnpm --filter @gandi3/editor build
+
+      - name: Debug dist contents
+        run: |
+          echo "=== find dist dirs ==="
+          find . -type d -name dist -not -path "*/node_modules/*" | head -20
+          echo "=== packages/editor/dist ==="
+          ls -la packages/editor/dist 2>/dev/null || echo "not found"
+          du -sh packages/editor/dist 2>/dev/null || true
+
+      - name: Upload editor dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: gandi3-editor-dist
+          path: packages/editor/dist/
+          retention-days: 30
